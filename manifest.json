@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "学习通助手",
-  "version": "0.5.2",
-  "description": "视频连续播放与章节测验辅助；支持按需本地 OCR、可选本机保存 Key 和异常通知。",
+  "name": "学习通自动刷课与考试助手",
+  "version": "0.5.3",
+  "description": "超星学习通自动刷课与考试辅助：视频连播、自动换节、已完成视频跳过、暂停续播和手动倍速。接入 DeepSeek AI，支持本地 OCR 识题、章节测验、考试分批填写、不确定题标记、核对报告和系统通知。",
   "minimum_chrome_version": "102",
   "permissions": [
     "storage",
@@ -20,7 +20,7 @@
   },
   "action": {
     "default_popup": "home.html",
-    "default_title": "学习通助手"
+    "default_title": "学习通自动刷课与考试助手 · DeepSeek AI / OCR"
   },
   "content_scripts": [
     {
