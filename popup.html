@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>学习通助手</title></head>
+<body>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.2</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <p id="notification-result" class="hint" role="status"></p>
+  <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p></section>
+  <label for="mode">运行模式</label>
+  <select id="mode"><option value="video">只播放视频</option><option value="course">视频与测验 · 连续处理</option><option value="quiz">仅当前测验 · 测试</option></select>
+  <div id="key-block" hidden><label for="key">DeepSeek API Key</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="输入 Key">
+    <label class="check"><input id="remember-key" type="checkbox">在本机记住 Key</label>
+    <div class="actions"><button id="save-key" class="secondary" type="button">保存设置</button><button id="clear-key" class="secondary" type="button">清除已保存 Key</button></div>
+    <p id="key-status" class="hint" role="status">默认仅本次会话；勾选后保存在本机 Chrome 扩展存储，不上传同步，非加密保险库。</p>
+  </div>
+  <div class="columns">
+    <div><label for="speed">视频速度</label><select id="speed"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div>
+    <div><label for="quiz-limit">本次测验上限</label><select id="quiz-limit"><option value="10">10 份</option><option value="30">30 份</option><option value="50">50 份</option><option value="100">100 份</option></select></div>
+  </div>
+  <div class="columns toggles"><label class="check"><input id="mute" type="checkbox" checked>静音播放</label><label class="check"><input id="submit" type="checkbox">自动提交</label></div>
+  <label class="check"><input id="uncertain" type="checkbox" disabled>不确定题也提交，不暂停人工核对</label>
+  <p class="hint">仅连续模式＋自动提交可用；可能提交错误答案。</p>
+  <section id="ocr-controls" hidden>
+    <label class="check"><input id="use-ocr" type="checkbox" checked>按需 OCR 还原替换字</label>
+    <p class="hint">普通文字直接读取；识别失败时停止，可关闭后回退。</p>
+    <div class="actions"><button id="check-ocr" class="secondary" type="button">检查 OCR</button><button id="preview-ocr" class="secondary" type="button">仅预览识题</button></div>
+    <p id="ocr-status" class="hint" role="status"></p>
+    <details id="ocr-preview"><summary>识题预览 · 不调用 AI</summary><pre id="ocr-result"></pre></details>
+  </section>
+  <details><summary>使用说明</summary>
+    <p class="hint">章节测验支持选择、判断、填空和简答。简答保留已有草稿，填写后请核对要点。</p>
+    <p class="hint">只播放视频：无需 Key，保留测验待做。</p>
+    <p class="hint">连续处理：视频完成后处理测验；识别到已完成任务会跳过。</p>
+    <p class="hint">测试模式：只处理当前测验，建议先关闭自动提交核对效果。</p>
+    <p class="hint">测验上限按整份计数。答案格式错误或填写失败仍会停止，不会强行提交。</p>
+    <p class="hint">倍速不保证满足观看时长；遇到停播先检查页面和网络。用“测试通知”检查提醒。</p>
+  </details>
+  <footer><div class="actions"><button id="start">开始</button><button id="stop" class="secondary">停止</button></div><p id="error" role="alert"></p></footer>
+  <script src="popup.js"></script>
+</body></html>

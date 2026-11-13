@@ -1,0 +1,16 @@
+.env
+.env.*
+*.log
+*.zip
+*.crx
+*.pem
+node_modules/
+.cache/
+screenshots/
+private/
+experiments/
+release/
+**/manifest.installed.json
+/verify-*
+/tools/*
+!/tools/test-background.cjs

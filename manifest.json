@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "学习通助手",
+  "version": "0.5.2",
+  "description": "视频连续播放与章节测验辅助；支持按需本地 OCR、可选本机保存 Key 和异常通知。",
+  "minimum_chrome_version": "102",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "notifications",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://api.deepseek.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "home.html",
+    "default_title": "学习通助手"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.chaoxing.com/mycourse/studentstudy*",
+        "*://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*"
+      ],
+      "js": [
+        "text-answer.js",
+        "ocr-content.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

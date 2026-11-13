@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"><title>考试模式</title></head><body>
+<header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 考试模式</h1><button id="test-notification" class="secondary">测试通知</button></header><p id="test-status" class="hint" role="status"></p>
+<section class="status"><p id="status" role="status">正在检查…</p><p id="review-summary" class="hint">不确定题会标记，最终交卷由你操作。</p></section>
+<label for="key">DeepSeek API Key</label><input id="key" type="password" autocomplete="off" placeholder="输入 Key"><p id="key-note" class="hint">可使用课程模式中保存的 Key。</p>
+<div class="columns"><div><label for="limit">本次范围</label><select id="limit"><option value="8">先做 8 题</option><option value="100">全部未答题</option></select></div><div><label for="search-mode">联网核验</label><select id="search-mode"><option value="auto">按需</option><option value="off">关闭</option><option value="all">逐题</option></select></div></div>
+<p id="error" role="alert"></p><p id="notification-error" class="hint" role="alert"></p>
+<details><summary>核对报告</summary><pre id="report">尚无报告</pre><button id="download" class="secondary" disabled>导出报告</button></details>
+<details><summary>识题预览与检索记录</summary><button id="preview" class="secondary">预览题目 · 不调用 AI</button><pre id="result" hidden></pre><div id="sources"></div></details>
+<details><summary>使用说明</summary><p class="hint">在考试的整卷预览页使用。支持单选、多选、判断、简答。每批 8 题，保留已有答案；填写会触发网站暂存，不自动交卷。不确定题添加标记，已有标记不取消。</p><p class="hint">OCR 与模型均可能出错。联网核验另计费，每题最多一次、每批最多 45 秒。报告保存在本机，可在考试结束后导出。</p></details>
+<footer class="actions"><button id="start" class="primary">开始填写</button><button id="stop" class="secondary" disabled>停止</button></footer><script type="module" src="exam-ui.js"></script></body></html>
