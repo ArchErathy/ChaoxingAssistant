@@ -1,6 +1,9 @@
 const $ = (id) => document.getElementById(id);
 let tabId = null;
 let previewBusy = false;
+let startBusy = false;
+let homeworkPage = false;
+const isHomeworkUrl = (url = '') => /^https:\/\/([a-z0-9-]+\.)*chaoxing\.com\/mooc-ans\/mooc2\/work\/dowork\/?(?:[?#]|$)/i.test(url);
 const savedKeyName = 'rememberedDeepSeekKey';
 let canRememberKey = false;
 async function keyStorage() {
@@ -33,11 +36,12 @@ function updateReviewControls(running = false) {
   const videoOnly = $('mode').value === 'video';
   $('key-block').hidden = videoOnly;
   $('ocr-controls').hidden = videoOnly;
-  $('use-ocr').disabled = running || previewBusy;
-  $('preview-ocr').disabled = running || previewBusy || tabId === null;
+  $('use-ocr').disabled = running || startBusy || previewBusy;
+  $('preview-ocr').disabled = running || startBusy || previewBusy || tabId === null;
+  $('homework-limit').disabled = running || startBusy;
   $('quiz-limit').disabled = running || videoOnly;
-  $('submit').disabled = running || videoOnly;
-  if (videoOnly) $('submit').checked = false;
+  $('submit').disabled = running || videoOnly || homeworkPage;
+  if (videoOnly || homeworkPage) $('submit').checked = false;
   const eligible = $('mode').value === 'course' && $('submit').checked;
   $('uncertain').disabled = running || !eligible;
   if (!eligible && !running) $('uncertain').checked = false;
@@ -47,25 +51,36 @@ async function message(type, data = {}) {
   if (!response?.ok) throw Error(response?.error || '扩展通信失败');
   return response.value;
 }
+async function loadHomeworkScript() {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['text-answer.js', 'ocr-content.js', 'homework.js'] });
+}
 async function refresh(syncControls = false) {
   if (tabId === null) return;
   try {
-    const state = await message('status');
+    const storedState = await message('status');
+    const state = storedState.mode && homeworkPage !== (storedState.mode === 'homework') ? {} : storedState;
     const mode = state.mode === 'course' ? '视频与测验' : state.mode === 'video' ? '只刷视频' : '协助答题';
     const submit = state.autoSubmit ?
       (state.allowUncertainSubmit ? '不确定题也自动提交' : '自动提交已开启') : '人工核对，不自动提交';
     $('status').textContent = state.enabled
-      ? `${state.status || '正在运行'}｜${mode}｜${submit}`
+      ? (homeworkPage ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
       : (state.status || '未启动');
     if (state.notificationError) $('notification-result').textContent = state.notificationError;
-    $('progress').textContent = state.mode && state.mode !== 'video' ? `本次已处理 ${state.completed || 0} / ${state.quizLimit || 10} 份章节测验` : '';
+    $('progress').textContent = homeworkPage
+      ? (state.enabled ? `本轮已请求 ${state.homeworkRequested || 0} / ${state.homeworkLimit} 题` : '')
+      : (state.mode && state.mode !== 'video' ? `本次已处理 ${state.completed || 0} / ${state.quizLimit || 10} 份章节测验` : '');
+    $('homework-review').textContent = [
+      state.homeworkReview?.length ? `本轮建议核对第 ${state.homeworkReview.join('、')} 题` : '',
+      state.homeworkUnsupported?.length ? `需手动填写第 ${state.homeworkUnsupported.join('、')} 题` : ''
+    ].filter(Boolean).join('。');
     $('stop').disabled = !state.enabled;
-    $('start').disabled = state.enabled || previewBusy;
-    $('mode').disabled = state.enabled;
+    $('start').disabled = state.enabled || startBusy || previewBusy;
+    $('mode').disabled = state.enabled || startBusy || homeworkPage;
     $('mute').disabled = state.enabled;
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
-      if (state.enabled) $('mode').value = ['course', 'video'].includes(state.mode) ? state.mode : 'quiz';
+      if (state.enabled) $('mode').value = ['course', 'video', 'homework'].includes(state.mode) ? state.mode : 'quiz';
+      if (state.enabled && homeworkPage) $('homework-limit').value = String(state.homeworkLimit);
       if (state.enabled) $('use-ocr').checked = state.useOcr !== false;
       if (state.enabled) $('quiz-limit').value = String(state.quizLimit || 10);
       if (state.enabled) $('speed').value = String(state.speed || 1);
@@ -86,24 +101,35 @@ async function init() {
     $('key-status').textContent = '已载入本机保存的 Key（未加密，不上传同步）。';
   }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !/^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/(?:mooc2-ans\/)?mycourse\/studentstudy/i.test(tab.url || '')) {
-    $('status').textContent = '请先打开学习通课程详情页';
+  homeworkPage = isHomeworkUrl(tab?.url);
+  if (!tab || (!homeworkPage && !/^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/(?:mooc2-ans\/)?mycourse\/studentstudy/i.test(tab.url || ''))) {
+    $('status').textContent = '请先打开学习通课程详情或作业作答页';
     $('start').disabled = true;
     $('stop').disabled = true;
     return;
   }
   tabId = tab.id;
+  if (homeworkPage) {
+    $('mode').replaceChildren(new Option('当前作业', 'homework'));
+    $('course-controls').hidden = true;
+    $('course-instructions').hidden = true;
+    $('homework-controls').hidden = false;
+    $('start').textContent = '开始填写';
+  }
   await refresh(true);
   setInterval(refresh, 1500);
 }
 $('start').addEventListener('click', async () => {
+  if (tabId === null || startBusy || previewBusy) return;
   $('error').textContent = '';
+  startBusy = true;
   $('start').disabled = true;
+  updateReviewControls(false);
   try {
     const key = $('key').value.trim();
     const mode = $('mode').value;
     if (mode !== 'video' && !key) throw Error('答题模式请输入 DeepSeek API Key');
-    if ($('submit').checked) {
+    if (!homeworkPage && $('submit').checked) {
       const warning = $('uncertain').checked && mode === 'course'
         ? '本次连续模式将自动提交测验，包括模型标记为“不确定”的题。答案可能错误，提交后无法撤回。确定启用吗？'
         : '本次将自动提交学习通测验，提交后无法撤回。确定启用吗？';
@@ -112,27 +138,31 @@ $('start').addEventListener('click', async () => {
     const speed = Number($('speed').value);
     const mute = $('mute').checked;
     const useOcr = mode !== 'video' && $('use-ocr').checked;
+    const homeworkLimit = Number($('homework-limit').value);
     if (mode !== 'video') await saveKeyPreference();
-    await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), autoSubmit: $('submit').checked,
-      allowUncertainSubmit: $('uncertain').checked });
-    $('key').value = '';
+    if (homeworkPage) await loadHomeworkScript();
+    await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit,
+      autoSubmit: !homeworkPage && $('submit').checked, allowUncertainSubmit: !homeworkPage && $('uncertain').checked });
+    if (!homeworkPage) $('key').value = '';
     let reply;
-    try { reply = await chrome.tabs.sendMessage(tabId, { type: 'start', mode, speed, mute, useOcr }); }
-    catch { await message('stop'); throw Error('课程页未加载新版脚本，已取消启动；请刷新课程页后重试。'); }
-    if (reply?.ok === false) {
+    try { reply = await chrome.tabs.sendMessage(tabId, homeworkPage
+      ? { type: 'homeworkStart', limit: homeworkLimit, useOcr }
+      : { type: 'start', mode, speed, mute, useOcr }); }
+    catch { await message('stop'); throw Error('页面未加载新版脚本，已取消启动。请刷新页面后重试。'); }
+    if (reply?.ok === false || (homeworkPage && !reply?.ok)) {
       await message('stop');
-      throw Error(reply.error || '页面脚本未能启动');
+      throw Error(reply?.error || '页面脚本未能启动');
     }
     await refresh(true);
   } catch (error) { $('error').textContent = error.message; }
-  finally { if (!$('stop').disabled) $('start').disabled = true; else $('start').disabled = false; }
+  finally { startBusy = false; await refresh(); }
 });
 $('mode').addEventListener('change', () => {
   updateReviewControls(!$('stop').disabled);
 });
 $('submit').addEventListener('change', () => updateReviewControls(!$('stop').disabled));
 $('speed').addEventListener('change', async () => {
-  if ($('stop').disabled) return;
+  if (homeworkPage || $('stop').disabled) return;
   $('error').textContent = '';
   try {
     const speed = Number($('speed').value);
@@ -179,18 +209,24 @@ $('check-ocr').addEventListener('click', async () => {
   finally { $('check-ocr').disabled = false; }
 });
 $('preview-ocr').addEventListener('click', async () => {
+  if (tabId === null || startBusy || previewBusy) return;
   previewBusy = true;
   $('start').disabled = true;
   updateReviewControls(false);
   $('ocr-status').textContent = '正在预览；不调用 AI、不填写答案…';
   try {
-    const response = await chrome.tabs.sendMessage(tabId, { type: 'previewOcr' });
+    if (homeworkPage) await loadHomeworkScript();
+    const response = await chrome.tabs.sendMessage(tabId, homeworkPage
+      ? { type: 'homeworkPreview', useOcr: $('use-ocr').checked } : { type: 'previewOcr' });
     if (!response?.ok) throw Error(response?.error || '未连接课程页，请刷新课程页');
     const value = response.value;
-    $('ocr-result').textContent = value.payload.map(q => `${q.id}. [${q.type}] ${q.question}` +
-      (q.type === '填空题' ? `\n共 ${q.blankCount} 空` : '\n' + q.options.map(o => o.letter + '. ' + o.text).join('\n'))).join('\n\n');
+    const sample = value.payload.map(q => `${value.numbers?.[q.id - 1] ?? q.id}. [${q.type}] ${q.question}` +
+      (q.type === '填空题' ? `\n共 ${q.blankCount} 空` : '\n' + (q.options || []).map(o => o.letter + '. ' + o.text).join('\n')));
+    $('ocr-result').textContent = [...sample, ...(value.unsupported || []).map(item => `第 ${item.number} 题需手动填写（${item.reason}）`)].join('\n\n');
     $('ocr-preview').open = true;
-    $('ocr-status').textContent = `预览完成 · ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR`;
+    $('ocr-status').textContent = (homeworkPage
+      ? `共 ${value.count} 题，待填 ${value.pending} 题，已有 ${value.answered} 题，需手动 ${value.unsupported.length} 题。`
+      : '') + `预览 ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR`;
   } catch (error) {
     $('ocr-status').textContent = /Receiving end does not exist|Could not establish connection|Extension context invalidated/i.test(error.message)
       ? '课程页未加载新版脚本，请关闭弹窗并刷新课程页后重试。' : error.message;

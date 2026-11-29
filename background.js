@@ -56,6 +56,7 @@ const inFlight = new Set();
 const pauseNotices = new Map();
 const keyFor = (tabId) => `tab_${tabId}`;
 const allowedSpeeds = [1, 1.25, 1.5, 2];
+const isHomeworkUrl = (url = '') => /^https:\/\/([a-z0-9-]+\.)*chaoxing\.com\/mooc-ans\/mooc2\/work\/dowork\/?(?:[?#]|$)/i.test(url);
 const isCourseUrl = (url = '') => /^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/i.test(url) || /^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/(?:mooc2-ans\/)?mycourse\/studentstudy(?:[/?#]|$)/i.test(url);
 
 // Local credentials are available only to extension pages, not content scripts.
@@ -163,7 +164,8 @@ function checkQuestions(questions) {
   }
 }
 function checkAnswers(questions, answers) {
-  if (!Array.isArray(answers) || answers.length !== questions.length) throw Error('模型返回题量不匹配');
+  if (!Array.isArray(answers)) throw Error('模型响应缺少有效答案列表');
+  if (answers.length !== questions.length) throw Error(`模型返回题量不匹配（应答 ${questions.length} 道，收到 ${answers.length} 道）`);
   const result = new Map();
   for (const item of answers) {
     const q = questions[item?.id - 1];
@@ -264,26 +266,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (message.type === 'start') {
       const tab = await chrome.tabs.get(tabId);
-      if (!isCourseUrl(tab.url)) throw Error('请先打开学习通课程详情页');
-      const mode = ['course', 'video'].includes(message.mode) ? message.mode : 'quiz';
+      const isHomework = isHomeworkUrl(tab.url);
+      if (!isHomework && !isCourseUrl(tab.url)) throw Error('请先打开学习通课程详情或作业作答页');
+      if (isHomework !== (message.mode === 'homework') || (isHomework && (sender.tab || !isPanel(sender))))
+        throw Error('请在作业作答页从课程模式启动');
+      const mode = ['course', 'video', 'homework'].includes(message.mode) ? message.mode : 'quiz';
       const speed = Number(message.speed ?? 1);
       if (!allowedSpeeds.includes(speed)) throw Error('视频速度不受支持');
       if (mode !== 'video' && (typeof message.apiKey !== 'string' || !message.apiKey.trim())) throw Error('请输入 DeepSeek API Key');
       const quizLimit = Number(message.quizLimit ?? 10);
       if (![10, 30, 50, 100].includes(quizLimit)) throw Error('测验份数上限不受支持');
+      const homeworkLimit = Number(message.homeworkLimit ?? 8);
+      if (isHomework && ![8, 100].includes(homeworkLimit)) throw Error('作业题数上限不受支持');
       const isExam = /\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/.test(tab.url);
         if(isExam && !/^[a-f0-9]{64}$/.test(message.examKey||'')) throw Error('请从考试模式启动');
         const state = { examKey: isExam ? message.examKey : null, searchMode: isExam ? (['off','all'].includes(message.searchMode) ? message.searchMode : 'auto') : 'off', searchHistory: [], useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' ? '' : message.apiKey.trim(), mode, speed,
         mute: message.mute !== false,
-        autoSubmit: !isExam && mode !== 'video' && message.autoSubmit === true,
+        autoSubmit: !isExam && !isHomework && mode !== 'video' && message.autoSubmit === true,
         allowUncertainSubmit: !isExam && mode === 'course' && message.autoSubmit === true && message.allowUncertainSubmit === true,
         attempted: [], completed: 0, status: '已启动，等待页面识别' };
+      if (isHomework) {
+        if (inFlight.has(tabId)) throw Error('上一批题仍在结束，请稍后重试');
+        inFlight.add(tabId);
+        try {
+          const current = await readState(tabId);
+          if (current?.enabled && current.mode === 'homework') throw Error('作业辅助已在运行');
+          await writeState(tabId, { ...state, homeworkLimit, homeworkRequested: 0, status: '正在读取作业题目' });
+        } finally { inFlight.delete(tabId); }
+        return publicState(await readState(tabId));
+      }
       await writeState(tabId, state);
       return publicState(state);
     }
     const state = await readState(tabId);
     if (message.type === 'setSpeed') {
       if (!state?.enabled) throw Error('扩展尚未启动');
+      if (state.mode === 'homework') throw Error('作业模式没有视频速度设置');
       const speed = Number(message.speed);
       if (!allowedSpeeds.includes(speed)) throw Error('视频速度不受支持');
       await writeState(tabId, { ...state, speed });
@@ -296,7 +314,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (state?.enabled) {await writeState(tabId, { ...state, enabled: false, apiKey: '', status: state.examKey ? '已停止；报告已保留' : '已停止' });if(state.examKey) await terminalNotice(tabId,'stopped','用户停止了本次处理');}
       return { enabled: false };
     }
-    if (!isCourseUrl(sender.tab?.url)) throw Error('请求不是来自课程页面');
+    const fromHomework = isHomeworkUrl(sender.tab?.url);
+    const isHomeworkTask = state?.mode === 'homework';
+    if (!fromHomework && !isCourseUrl(sender.tab?.url)) throw Error('请求不是来自学习通课程或作业页面');
+    if (state?.enabled && fromHomework !== isHomeworkTask) throw Error('当前任务与页面类型不匹配');
+    if (fromHomework && (sender.tab.id !== tabId || sender.frameId !== 0)) throw Error('作业请求必须来自当前作业主页面');
     if (message.type === 'ocrRecognize') {
       if (sender.tab.id !== tabId || (state?.enabled ? !state.useOcr : message.preview !== true)) throw Error('当前未启用 OCR 或预览');
       if (typeof message.png !== 'string' || message.png.length > 12000000 || !/^[A-Za-z0-9+/]+=*$/.test(message.png)) throw Error('OCR 图片格式异常');
@@ -323,7 +345,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     }
     if (message.type === 'playbackPaused') {
-      if (sender.tab?.id !== tabId || !state?.enabled || state.mode === 'quiz') return { notified: false };
+      if (sender.tab?.id !== tabId || !state?.enabled || state.mode === 'quiz' || isHomeworkTask) return { notified: false };
       const now = Date.now();
       if (now - (pauseNotices.get(tabId) ?? -Infinity) < 60000) return { notified: false };
       pauseNotices.set(tabId, now);
@@ -352,7 +374,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await updateExamReport(tabId,items);return {saved:true};
     }
     if (message.type === 'report') {
-      if (state?.enabled) await writeState(tabId, { ...state, status: String(message.status || '').slice(0, 150) });
+      if (state?.enabled) {
+        const update = { ...state, status: String(message.status || '').slice(0, 150) };
+        if (isHomeworkTask) {
+          for (const key of ['homeworkReview', 'homeworkUnsupported']) {
+            if (Array.isArray(message[key])) update[key] = [...new Set(message[key].slice(0, 100)
+              .filter(number => Number.isSafeInteger(number) && number > 0))];
+          }
+        }
+        await writeState(tabId, update);
+      }
       return { ok: true };
     }
     if (message.type === 'answer') {
@@ -362,11 +393,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const signature = String(message.signature || '');
       if (!signature || signature.length > 200) throw Error('测验标识异常');
       if (state.attempted.includes(signature)) throw Error('本次会话已请求过这份测验，已停止重复调用');
-      if (state.completed >= (state.quizLimit || 10)) throw Error(`本次已处理 ${state.completed} 份章节测验，达到设置的 ${state.quizLimit || 10} 份上限（按整份测验计数，不是题数）；可重新开始并调整上限`);
+      if (isHomeworkTask) {
+        if (message.questions.length > 8 || state.homeworkRequested + message.questions.length > state.homeworkLimit)
+          throw Error(`作业每批最多 8 题，本轮最多 ${state.homeworkLimit} 题`);
+      } else if (state.completed >= (state.quizLimit || 10)) {
+        throw Error(`本次已处理 ${state.completed} 份章节测验，达到设置的 ${state.quizLimit || 10} 份上限（按整份测验计数，不是题数）；可重新开始并调整上限`);
+      }
       if (inFlight.has(tabId)) throw Error('已有一批题目正在请求');
       inFlight.add(tabId);
-      await writeState(tabId, { ...state, attempted: [...state.attempted, signature], status: `正在请求 DeepSeek：${message.questions.length} 道题` });
       try {
+        await writeState(tabId, { ...state, attempted: [...state.attempted, signature],
+          ...(isHomeworkTask ? { homeworkRequested: state.homeworkRequested + message.questions.length } : {}),
+          status: isHomeworkTask ? state.status : `正在请求 DeepSeek：${message.questions.length} 道题` });
         let result = await askDeepSeek(state.apiKey, message.questions, context, tabId, async () => {
           const current = await readState(tabId);
           if (!current?.enabled) throw Error('已停止');
@@ -390,7 +428,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(evidence.some(e=>e.sources.length)){
           const current=await readState(tabId);
           await writeState(tabId,{...current,status:'已取得官方资料，正在复核答案'});
-          result=await askDeepSeek(state.apiKey,message.questions,context,tabId,async()=>{if(!await active())throw Error('已停止');},evidence);
+          try {
+            result=await askDeepSeek(state.apiKey,message.questions,context,tabId,async()=>{if(!await active())throw Error('已停止');},evidence);
+          } catch (error) {
+            throw Error(`联网复核未完成：${error.message}`);
+          }
         }
         result.uncertainIds=[...new Set([...result.uncertainIds,...evidence.filter(e=>!e.sources.length).map(e=>e.id)])];
         result.evidence=evidence;
@@ -398,7 +440,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!latest?.enabled) throw Error('已停止');
         await writeState(tabId, { ...latest, completed: latest.completed + 1,
           searchHistory: [...(latest.searchHistory||[]), ...evidence.map(e=>({...e, question:message.questions[e.id-1].question, sources:e.sources.map(({content,...s})=>s)}))].slice(-100),
-          status: `已收到 ${result.answers.length} 道答案${result.uncertainIds.length ?
+          status: isHomeworkTask ? `已收到 ${result.answers.length} 道作业答案，正在填写` : `已收到 ${result.answers.length} 道答案${result.uncertainIds.length ?
             `；第 ${result.uncertainIds.join('、')} 题不确定${latest.allowUncertainSubmit ? '，按设置继续提交' : '，需人工核对'}` : ''}` });
         return { ...result, autoSubmit: latest.autoSubmit &&
           (!result.uncertainIds.length || latest.allowUncertainSubmit), mode: latest.mode };
@@ -407,6 +449,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     throw Error('未知操作');
   })().then((value) => sendResponse({ ok: true, value }), (error) => sendResponse({ ok: false, error: error.message }));
   return true;
+});
+
+chrome.tabs.onUpdated?.addListener(async (tabId, change) => {
+  if (change.status !== 'loading') return;
+  const state = await readState(tabId);
+  if (state?.mode !== 'homework') return;
+  cancelOcr(tabId);
+  controllers.get(tabId)?.abort();
+  await chrome.storage.session.remove(keyFor(tabId));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -421,7 +472,7 @@ chrome.notifications.onClicked.addListener(async (id) => {
   if (!match) return;
   try {
     const tab = await chrome.tabs.get(Number(match[1]));
-    if (!isCourseUrl(tab.url)) return;
+    if (!isCourseUrl(tab.url) && !isHomeworkUrl(tab.url)) return;
     await chrome.windows.update(tab.windowId, { focused: true });
     await chrome.tabs.update(tab.id, { active: true });
     await chrome.notifications.clear(id);

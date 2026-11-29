@@ -3,7 +3,7 @@ if(globalThis.__examAdapterLoaded)return;globalThis.__examAdapterLoaded=true;
 let running=false,stopped=false;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const send=async(type,data={})=>{const r=await chrome.runtime.sendMessage({type,...data});if(!r?.ok)throw Error(r?.error||'扩展连接失败');return r.value;};
-const {extract,selected,payload,answered}=ChaoxingExamDOM;
+const {extract,selected,payload,answered,isQuestionText}=ChaoxingExamDOM;
 async function preview(){const qs=extract();return {count:qs.length,answered:qs.filter(answered).length,questions:qs.map(payload)};}
 async function apply(q,letters){
  if(stopped)throw Error('已停止');
@@ -56,10 +56,18 @@ async function run(limit=8){
    const qs=pending.slice(offset,offset+8);let input=qs.map(payload);
    const converted=await __chaoxingLocalOCR.prepare(qs,input,png=>send('ocrRecognize',{png}),()=>stopped);input=converted.payload;
    if(stopped)break;
+   const invalidStem = input.findIndex(item => !isQuestionText(item.question));
+   if (invalidStem >= 0) throw Error(`第 ${qs[invalidStem].number} 题 OCR 后未得到有效题干`);
    await send('report',{status:`考试辅助：处理 ${offset+1}–${offset+qs.length}/${pending.length}，保留已有答案`});
-   const result=await send('answer',{questions:input,signature:'exam-'+qs.map(q=>q.id).join('-'),chapterTitle:document.querySelector('.h2_subject')?.textContent||'考试'});
+   let result;
+   try {
+    result = await send('answer', {questions: input, signature: 'exam-' + qs.map(q => q.id).join('-'),
+     chapterTitle: document.querySelector('.h2_subject')?.textContent || '考试'});
+   } catch (error) {
+    throw Error(`本批原题号 ${qs.map(q => q.number).join('、')}：${error.message}`);
+   }
    if(stopped)break;
-   const records=result.answers.map(a=>{const q=qs[a.id-1];if(!q)throw Error('题号映射错误');const evidence=result.evidence?.find(e=>e.id===a.id);return {id:q.id,number:q.number,question:q.question,letters:a.letters,text:a.text,uncertain:result.uncertainIds.includes(a.id),saved:false,mark:'未处理',reason:evidence?.reason||'',sources:evidence?.sources?.map(({title,url})=>({title,url}))||[]};});
+   const records=result.answers.map(a=>{const q=qs[a.id-1];if(!q)throw Error('题号映射错误');const evidence=result.evidence?.find(e=>e.id===a.id);return {id:q.id,number:q.number,question:input[a.id-1].question,letters:a.letters,text:a.text,uncertain:result.uncertainIds.includes(a.id),saved:false,mark:'未处理',reason:evidence?.reason||'',sources:evidence?.sources?.map(({title,url})=>({title,url}))||[]};});
    await send('examReportItems',{items:records});
    for(const record of records){
     if(stopped)break;
