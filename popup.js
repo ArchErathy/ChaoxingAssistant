@@ -39,6 +39,7 @@ function updateReviewControls(running = false) {
   $('use-ocr').disabled = running || startBusy || previewBusy;
   $('preview-ocr').disabled = running || startBusy || previewBusy || tabId === null;
   $('homework-limit').disabled = running || startBusy;
+  $('homework-search-mode').disabled = running || startBusy;
   $('quiz-limit').disabled = running || videoOnly;
   $('submit').disabled = running || videoOnly || homeworkPage;
   if (videoOnly || homeworkPage) $('submit').checked = false;
@@ -80,7 +81,10 @@ async function refresh(syncControls = false) {
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
       if (state.enabled) $('mode').value = ['course', 'video', 'homework'].includes(state.mode) ? state.mode : 'quiz';
-      if (state.enabled && homeworkPage) $('homework-limit').value = String(state.homeworkLimit);
+      if (state.enabled && homeworkPage) {
+        $('homework-limit').value = String(state.homeworkLimit);
+        $('homework-search-mode').value = state.searchMode || 'off';
+      }
       if (state.enabled) $('use-ocr').checked = state.useOcr !== false;
       if (state.enabled) $('quiz-limit').value = String(state.quizLimit || 10);
       if (state.enabled) $('speed').value = String(state.speed || 1);
@@ -139,9 +143,10 @@ $('start').addEventListener('click', async () => {
     const mute = $('mute').checked;
     const useOcr = mode !== 'video' && $('use-ocr').checked;
     const homeworkLimit = Number($('homework-limit').value);
+    const searchMode = homeworkPage ? $('homework-search-mode').value : 'off';
     if (mode !== 'video') await saveKeyPreference();
     if (homeworkPage) await loadHomeworkScript();
-    await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit,
+    await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
       autoSubmit: !homeworkPage && $('submit').checked, allowUncertainSubmit: !homeworkPage && $('uncertain').checked });
     if (!homeworkPage) $('key').value = '';
     let reply;

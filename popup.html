@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.5</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.6</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
   <label for="mode">运行模式</label>
@@ -20,8 +20,17 @@
   <label class="check"><input id="uncertain" type="checkbox" disabled>不确定题也提交，不暂停人工核对</label>
   <p class="hint">仅连续模式＋自动提交可用；可能提交错误答案。</p></div>
   <section id="homework-controls" hidden>
-    <label for="homework-limit">本轮填写范围</label>
-    <select id="homework-limit"><option value="8">先试 8 题</option><option value="100">全部待答（本轮最多 100 题）</option></select>
+    <div class="columns">
+      <div><label for="homework-limit">本轮填写范围</label>
+        <select id="homework-limit"><option value="8">先试 8 题</option><option value="100">全部待答（最多 100 题）</option></select>
+      </div>
+      <div><label for="homework-search-mode">联网核验</label>
+        <select id="homework-search-mode" aria-describedby="homework-search-hint">
+          <option value="off">关闭</option><option value="auto">按需</option><option value="all">逐题</option>
+        </select>
+      </div>
+    </div>
+    <p id="homework-search-hint" class="hint">按需核验不确定题和时效性题目。逐题核验可能增加等待时间和 API 用量。</p>
     <p class="hint">保留已有答案。填写后请回到作业页核对并手动提交。</p>
   </section>
   <section id="ocr-controls" hidden>

@@ -279,8 +279,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const homeworkLimit = Number(message.homeworkLimit ?? 8);
       if (isHomework && ![8, 100].includes(homeworkLimit)) throw Error('作业题数上限不受支持');
       const isExam = /\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/.test(tab.url);
-        if(isExam && !/^[a-f0-9]{64}$/.test(message.examKey||'')) throw Error('请从考试模式启动');
-        const state = { examKey: isExam ? message.examKey : null, searchMode: isExam ? (['off','all'].includes(message.searchMode) ? message.searchMode : 'auto') : 'off', searchHistory: [], useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' ? '' : message.apiKey.trim(), mode, speed,
+      if (isExam && !/^[a-f0-9]{64}$/.test(message.examKey || '')) throw Error('请从考试模式启动');
+      const searchMode = (isHomework || isExam) && ['off', 'auto', 'all'].includes(message.searchMode)
+        ? message.searchMode : isExam ? 'auto' : 'off';
+      const state = { examKey: isExam ? message.examKey : null, searchMode, searchHistory: [],
+        useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' ? '' : message.apiKey.trim(), mode, speed,
         mute: message.mute !== false,
         autoSubmit: !isExam && !isHomework && mode !== 'video' && message.autoSubmit === true,
         allowUncertainSubmit: !isExam && mode === 'course' && message.autoSubmit === true && message.allowUncertainSubmit === true,
@@ -412,7 +415,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         const active = async () => !!(await readState(tabId))?.enabled;
         if(!await active()) throw Error('已停止');
-        const evidence = await collectEvidence(message.questions, result.uncertainIds, state.examKey ? (state.searchMode || 'auto') : 'off', async(query,timeout)=>{
+        const searchMode = state.examKey ? state.searchMode || 'auto' : isHomeworkTask ? state.searchMode || 'off' : 'off';
+        const evidence = await collectEvidence(message.questions, result.uncertainIds, searchMode, async(query,timeout)=>{
           if(!await active()) throw Error('已停止');
           const current=await readState(tabId);
           await writeState(tabId,{...current,status:'正在联网检索官方资料（本批最多45秒）'});
