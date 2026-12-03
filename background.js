@@ -119,7 +119,7 @@ async function terminalNotice(tabId,kind,reason){
    title:'考试辅助：'+({completed:'本次处理完成',stopped:'已停止',error:'异常停止'}[kind]||kind),
    message:String(reason||'请返回扩展查看报告').slice(0,160)+`；待核对 ${count} 题。未交卷。`});
  }catch{
-  const latest=await readState(tabId);if(latest)await writeState(tabId,{...latest,notificationError:'系统通知发送失败，请检查 Chrome 和系统通知权限；报告已保留。'});
+  const latest=await readState(tabId);if(latest)await writeState(tabId,{...latest,notificationError:'系统通知发送失败，请检查浏览器和系统通知权限。报告已保留。'});
  }
 }
 async function readState(tabId) {
@@ -142,7 +142,7 @@ async function stopWithNotification(tabId, reason) {
   } catch {
     const latest = await readState(tabId);
     if (latest && !latest.enabled) await writeState(tabId, { ...latest,
-      notificationError: '系统通知发送失败；停止原因已保留在面板，请检查 Chrome 和 Windows 通知设置。' });
+      notificationError: '停止原因已保留在面板。系统通知发送失败，请检查浏览器和 Windows 通知设置。' });
     return { notified: false };
   }
 }
@@ -247,7 +247,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     if (message.type === 'testNotification') {
       if (sender.tab || !isPanel(sender)) throw Error('测试通知仅允许从扩展弹窗发送');
-      if (await chrome.notifications.getPermissionLevel() !== 'granted') throw Error('Chrome 通知权限未开启，请检查扩展与系统通知设置');
+      if (await chrome.notifications.getPermissionLevel() !== 'granted') throw Error('浏览器通知权限未开启，请检查扩展与系统通知设置');
       await chrome.notifications.clear('notification-test');
       await chrome.notifications.create('notification-test', {
         type: 'basic', iconUrl: 'notification.png', title: '学习通助手：测试通知',

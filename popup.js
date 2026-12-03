@@ -15,7 +15,7 @@ async function keyStorage() {
     canRememberKey = false;
     $('remember-key').checked = false;
     $('remember-key').disabled = true;
-    $('key-status').textContent = '此浏览器不支持受限 Key 存储，仅使用本次会话；请更新 Chrome。';
+    $('key-status').textContent = '此浏览器不支持受限 Key 存储，仅使用本次会话。';
     await chrome.storage.local.remove(savedKeyName);
   }
   return chrome.storage.local;
@@ -26,7 +26,7 @@ async function saveKeyPreference() {
     const key = $('key').value.trim();
     if (!key) throw Error('请先输入要保存的 Key');
     await store.set({ [savedKeyName]: key });
-    $('key-status').textContent = '已保存在本机，重启 Chrome 后可继续使用。未加密，不会上传同步。';
+    $('key-status').textContent = '已保存在本机，重启浏览器后可继续使用。未加密，不会上传同步。';
   } else {
     await store.remove(savedKeyName);
     $('key-status').textContent = '仅本次会话；已删除本机保存的 Key。';
@@ -184,7 +184,7 @@ $('stop').addEventListener('click', async () => {
     await refresh(true);
   } catch (error) { $('error').textContent = error.message; }
 });
-init().catch((error) => { $('status').textContent = '初始化失败，请更新 Chrome 后重试'; $('error').textContent = error.message; $('start').disabled = true; $('stop').disabled = true; });
+init().catch((error) => { $('status').textContent = '扩展初始化失败'; $('error').textContent = error.message; $('start').disabled = true; $('stop').disabled = true; });
 
 $('save-key').addEventListener('click', async () => {
   try { await saveKeyPreference(); } catch (error) { $('key-status').textContent = error.message; }
@@ -244,7 +244,7 @@ $('test-notification').addEventListener('click', async () => {
   try {
     const response = await chrome.runtime.sendMessage({ type: 'testNotification' });
     if (!response?.ok) throw Error(response?.error || '通知发送失败');
-    $('notification-result').textContent = '已发送。若未看到横幅，请检查系统通知中心、勿扰模式和 Chrome 通知设置。';
+    $('notification-result').textContent = '已发送。若未看到横幅，请检查系统通知中心、勿扰模式和浏览器通知设置。';
   } catch (error) {
     $('notification-result').textContent = '未发送：' + error.message;
   } finally { $('test-notification').disabled = false; }

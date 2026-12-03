@@ -2,7 +2,7 @@
 
 **DeepSeek AI 答题 · 本地 OCR 识题 · 视频连播 · 章节测验 · 作业与考试辅助**
 
-面向超星学习通网页端、由 ArchErathy 维护的 Chrome 扩展。当前源码版本 **0.5.6**，采用 [MIT 许可证](LICENSE)。
+面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.5.7**，采用 [MIT 许可证](LICENSE)。
 
 课程模式支持跳过已完成视频、同节多视频、暂停恢复、手动倍速和异常通知。章节测验支持单选、多选、判断、填空及简答，可选择填写后核对或自动提交。
 
@@ -12,16 +12,16 @@
 
 考试模式在网站的“整卷预览”页面分批处理单选、多选、判断及简答，保留已有答案，为不确定题添加标记并生成本机核对报告，最终由用户手动交卷。
 
-**运行环境为 Windows 10/11 和 Chrome。** 播放功能直接使用浏览器接口。AI 功能使用用户自己的 DeepSeek API Key，按供应商实际用量计费。混淆字体识别使用本机 Windows OCR。
+**运行环境为 Windows 10/11 和当前版 Chrome 或 Microsoft Edge。** 两个浏览器使用同一份扩展。AI 功能使用用户自己的 DeepSeek API Key，设置按浏览器个人资料保存。混淆字体识别使用本机 Windows OCR。
 
 ## 安装和使用
 
 1. 下载仓库 ZIP 并完整解压到固定目录，或使用 `git clone https://github.com/ArchErathy/ChaoxingAssistant.git`。
-2. 打开 `chrome://extensions`，开启“开发者模式”，选择“加载已解压的扩展程序”，选中含 `manifest.json` 的目录。
+2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。开启“开发人员模式”，选择“加载解压缩的扩展”，选中含 `manifest.json` 的目录。
 3. 刷新普通课程页，打开扩展首页并选择“课程模式”。只播放视频可以直接点“开始”。
 4. 需要 AI 时填写自己的 Key。首次运行可关闭“自动提交”，先用“仅当前测验 · 测试”核对识题和填写结果。
 
-需要 OCR 时，在扩展管理页复制本助手的 ID，双击 `install-ocr.cmd`，粘贴 ID 并回车。安装使用当前 Windows 用户权限。随后在课程模式点击“检查 OCR”和“仅预览识题”。需要系统具备简体中文 OCR 组件。
+需要 OCR 时，在当前浏览器的扩展管理页复制本助手的 ID，双击 `install-ocr.cmd`，选择 `Chrome` 或 `Edge`，然后粘贴 ID。使用两个浏览器时分别注册一次，可以共用同一个目录。随后在课程模式点击“检查 OCR”和“仅预览识题”。安装使用当前 Windows 用户权限，需要系统具备简体中文 OCR 组件。
 
 考试辅助由用户在网站进入考试、打开“整卷预览”后启动。可先处理 8 题，检查结果后继续。查看“核对报告”完成最终核对。
 
@@ -31,10 +31,13 @@
 
 先停止运行任务，将新版文件覆盖到原加载目录，保留本机生成的 `native-host/manifest.installed.json`，再在扩展管理页点击重载并刷新普通课程页。同一路径和扩展 ID 可继续使用原 OCR 注册。
 
-移动目录前，在旧目录运行 `uninstall-ocr.cmd`，再从新位置加载和安装。旧目录已经删除、安装提示 OCR 仍注册在其他路径时，在命令提示符执行下面命令，然后重新运行新目录的安装程序。
+移动目录前，在旧目录运行 `uninstall-ocr.cmd` 并选择对应浏览器，再从新位置加载和安装。旧目录已删除且安装提示 OCR 仍注册在其他路径时，在命令提示符执行对应浏览器的命令，再从新目录运行安装程序。
 
 ```cmd
+REM Chrome
 reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.erathy.chaoxing_ocr" /f
+REM Microsoft Edge
+reg delete "HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.erathy.chaoxing_ocr" /f
 ```
 
 该命令清除当前 Windows 用户下本助手的 OCR 注册项。每台电脑需要使用本机的扩展 ID 安装。正在计时的考试应安排在任务结束后更新。

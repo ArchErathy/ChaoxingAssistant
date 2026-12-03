@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.6</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.7</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
   <label for="mode">运行模式</label>
@@ -10,7 +10,7 @@
   <div id="key-block" hidden><label for="key">DeepSeek API Key</label><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="输入 Key">
     <label class="check"><input id="remember-key" type="checkbox">在本机记住 Key</label>
     <div class="actions"><button id="save-key" class="secondary" type="button">保存设置</button><button id="clear-key" class="secondary" type="button">清除已保存 Key</button></div>
-    <p id="key-status" class="hint" role="status">默认仅本次会话；勾选后保存在本机 Chrome 扩展存储，不上传同步，非加密保险库。</p>
+    <p id="key-status" class="hint" role="status">默认仅本次会话。勾选后保存在当前浏览器的本机扩展存储中。</p>
   </div>
   <div id="course-controls"><div class="columns">
     <div><label for="speed">视频速度</label><select id="speed"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div>
