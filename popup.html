@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.7</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.8</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
   <label for="mode">运行模式</label>
@@ -35,7 +35,7 @@
   </section>
   <section id="ocr-controls" hidden>
     <label class="check"><input id="use-ocr" type="checkbox" checked>按需 OCR 还原替换字</label>
-    <p class="hint">普通文字直接读取；识别失败时停止，可关闭后回退。</p>
+    <p class="hint">漏读的文字行会单独重识别。重试后仍有漏读时，面板会提示题号和选项。</p>
     <div class="actions"><button id="check-ocr" class="secondary" type="button">检查 OCR</button><button id="preview-ocr" class="secondary" type="button">仅预览识题</button></div>
     <p id="ocr-status" class="hint" role="status"></p>
     <details id="ocr-preview"><summary>识题预览 · 不调用 AI</summary><pre id="ocr-result"></pre></details>

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "学习通自动刷课与考试助手",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "超星学习通助手，支持视频连播、换节、暂停续播和倍速。接入 DeepSeek AI 与本地 OCR，支持章节测验、作业与考试分批填写、不确定题核对和系统通知。",
   "minimum_chrome_version": "102",
   "permissions": [
