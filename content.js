@@ -888,6 +888,10 @@
     }
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.type === 'courseReady') {
+      sendResponse({ ok: globalThis.__chaoxingLocalOCR?.supportsLineRetry === true });
+      return;
+    }
     if (message.type === 'previewOcr') {
       if (running || previewingOcr) { sendResponse({ ok: false, error: '请先停止当前运行再预览' }); return; }
       previewingOcr = true;

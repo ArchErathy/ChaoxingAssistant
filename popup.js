@@ -38,6 +38,7 @@ function updateReviewControls(running = false) {
   $('ocr-controls').hidden = videoOnly;
   $('use-ocr').disabled = running || startBusy || previewBusy;
   $('preview-ocr').disabled = running || startBusy || previewBusy || tabId === null;
+  $('reload-course').disabled = running || startBusy || previewBusy;
   $('homework-limit').disabled = running || startBusy;
   $('homework-search-mode').disabled = running || startBusy;
   $('quiz-limit').disabled = running || videoOnly;
@@ -55,6 +56,13 @@ async function message(type, data = {}) {
 async function loadHomeworkScript() {
   await chrome.scripting.executeScript({ target: { tabId }, files: ['text-answer.js', 'ocr-content.js', 'homework.js'] });
 }
+async function checkCourseScript() {
+  const reply = await chrome.tabs.sendMessage(tabId, { type: 'courseReady' }).catch(() => null);
+  const ready = reply?.ok === true;
+  $('course-update').hidden = ready;
+  return ready;
+}
+
 async function refresh(syncControls = false) {
   if (tabId === null) return;
   try {
@@ -65,7 +73,7 @@ async function refresh(syncControls = false) {
       (state.allowUncertainSubmit ? '不确定题也自动提交' : '自动提交已开启') : '人工核对，不自动提交';
     $('status').textContent = state.enabled
       ? (homeworkPage ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
-      : (state.status || '未启动');
+      : (state.status || '未启动').replace(/^已停止(?=：)/, '上次运行已停止');
     if (state.notificationError) $('notification-result').textContent = state.notificationError;
     $('progress').textContent = homeworkPage
       ? (state.enabled ? `本轮已请求 ${state.homeworkRequested || 0} / ${state.homeworkLimit} 题` : '')
@@ -119,7 +127,7 @@ async function init() {
     $('course-instructions').hidden = true;
     $('homework-controls').hidden = false;
     $('start').textContent = '开始填写';
-  }
+  } else await checkCourseScript();
   await refresh(true);
   setInterval(refresh, 1500);
 }
@@ -130,6 +138,7 @@ $('start').addEventListener('click', async () => {
   $('start').disabled = true;
   updateReviewControls(false);
   try {
+    if (!homeworkPage && !await checkCourseScript()) return;
     const key = $('key').value.trim();
     const mode = $('mode').value;
     if (mode !== 'video' && !key) throw Error('答题模式请输入 DeepSeek API Key');
@@ -154,13 +163,20 @@ $('start').addEventListener('click', async () => {
       ? { type: 'homeworkStart', limit: homeworkLimit, useOcr }
       : { type: 'start', mode, speed, mute, useOcr }); }
     catch { await message('stop'); throw Error('页面未加载新版脚本，已取消启动。请刷新页面后重试。'); }
-    if (reply?.ok === false || (homeworkPage && !reply?.ok)) {
+    if (reply?.ok !== true) {
       await message('stop');
       throw Error(reply?.error || '页面脚本未能启动');
     }
     await refresh(true);
   } catch (error) { $('error').textContent = error.message; }
   finally { startBusy = false; await refresh(); }
+});
+$('reload-course').addEventListener('click', async () => {
+  $('error').textContent = '';
+  try {
+    await chrome.tabs.reload(tabId);
+    window.close();
+  } catch (error) { $('error').textContent = error.message; }
 });
 $('mode').addEventListener('change', () => {
   updateReviewControls(!$('stop').disabled);
@@ -220,6 +236,10 @@ $('preview-ocr').addEventListener('click', async () => {
   updateReviewControls(false);
   $('ocr-status').textContent = '正在预览；不调用 AI、不填写答案…';
   try {
+    if (!homeworkPage && !await checkCourseScript()) {
+      $('ocr-status').textContent = '请先刷新课程页，再预览识题。';
+      return;
+    }
     if (homeworkPage) await loadHomeworkScript();
     const response = await chrome.tabs.sendMessage(tabId, homeworkPage
       ? { type: 'homeworkPreview', useOcr: $('use-ocr').checked } : { type: 'previewOcr' });

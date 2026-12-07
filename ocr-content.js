@@ -157,5 +157,5 @@
       diagnostics: { fields: fields.length, pages: pages.length, retries, renderMs: Math.round(renderMs), ocrMs,
         totalMs: Math.round(performance.now() - started), hidden: document.hidden } };
   }
-  globalThis.__chaoxingLocalOCR = { prepare };
+  globalThis.__chaoxingLocalOCR = { prepare, supportsLineRetry: true };
 })();
