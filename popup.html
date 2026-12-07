@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.9</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.5.10</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
   <section id="course-update" hidden>
@@ -53,5 +53,13 @@
     <p class="hint">倍速不保证满足观看时长；遇到停播先检查页面和网络。用“测试通知”检查提醒。</p>
   </details>
   <footer><div class="actions"><button id="start" disabled>开始</button><button id="stop" class="secondary" disabled>停止</button></div><p id="error" role="alert"></p></footer>
+  <dialog id="submit-confirmation" aria-labelledby="submit-confirmation-title" aria-describedby="submit-confirmation-message">
+    <h2 id="submit-confirmation-title">确认自动提交</h2>
+    <p id="submit-confirmation-message"></p>
+    <form method="dialog" class="actions">
+      <button class="secondary" value="cancel" autofocus>取消</button>
+      <button value="confirm">确认并开始</button>
+    </form>
+  </dialog>
   <script src="popup.js"></script>
 </body></html>

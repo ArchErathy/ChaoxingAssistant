@@ -2,7 +2,7 @@
 
 **DeepSeek AI 答题 · 本地 OCR 识题 · 视频连播 · 章节测验 · 作业与考试辅助**
 
-面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.5.9**，采用 [MIT 许可证](LICENSE)。
+面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.5.10**，采用 [MIT 许可证](LICENSE)。
 
 课程模式支持跳过已完成视频、同节多视频、暂停恢复、手动倍速和异常通知。章节测验支持单选、多选、判断、填空及简答，可选择填写后核对或自动提交。
 

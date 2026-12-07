@@ -63,6 +63,18 @@ async function checkCourseScript() {
   return ready;
 }
 
+function confirmAutoSubmit(allowUncertainSubmit) {
+  const dialog = $('submit-confirmation');
+  $('submit-confirmation-message').textContent = allowUncertainSubmit
+    ? '本次会自动提交测验，包括模型标记为不确定的题。提交后无法撤回。'
+    : '本次会自动提交测验。提交后无法撤回。';
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
+  });
+}
+
 async function refresh(syncControls = false) {
   if (tabId === null) return;
   try {
@@ -138,16 +150,15 @@ $('start').addEventListener('click', async () => {
   $('start').disabled = true;
   updateReviewControls(false);
   try {
-    if (!homeworkPage && !await checkCourseScript()) return;
+    if (!homeworkPage && !await checkCourseScript()) {
+      throw Error('尚未连接课程页的新脚本。请保留已填写的内容，刷新课程页后重试。');
+    }
     const key = $('key').value.trim();
     const mode = $('mode').value;
     if (mode !== 'video' && !key) throw Error('答题模式请输入 DeepSeek API Key');
-    if (!homeworkPage && $('submit').checked) {
-      const warning = $('uncertain').checked && mode === 'course'
-        ? '本次连续模式将自动提交测验，包括模型标记为“不确定”的题。答案可能错误，提交后无法撤回。确定启用吗？'
-        : '本次将自动提交学习通测验，提交后无法撤回。确定启用吗？';
-      if (!window.confirm(warning)) return;
-    }
+    const autoSubmit = !homeworkPage && mode !== 'video' && $('submit').checked;
+    const allowUncertainSubmit = autoSubmit && mode === 'course' && $('uncertain').checked;
+    if (autoSubmit && !await confirmAutoSubmit(allowUncertainSubmit)) return;
     const speed = Number($('speed').value);
     const mute = $('mute').checked;
     const useOcr = mode !== 'video' && $('use-ocr').checked;
@@ -156,7 +167,7 @@ $('start').addEventListener('click', async () => {
     if (mode !== 'video') await saveKeyPreference();
     if (homeworkPage) await loadHomeworkScript();
     await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
-      autoSubmit: !homeworkPage && $('submit').checked, allowUncertainSubmit: !homeworkPage && $('uncertain').checked });
+      autoSubmit, allowUncertainSubmit });
     if (!homeworkPage) $('key').value = '';
     let reply;
     try { reply = await chrome.tabs.sendMessage(tabId, homeworkPage
