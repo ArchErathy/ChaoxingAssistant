@@ -29,12 +29,57 @@
     if (!Array.isArray(words) || words.length > 10000 || words.some(w => !w || typeof w.text !== 'string' || w.text.length > 500 ||
         ![w.x, w.y, w.width, w.height].every(Number.isFinite) || w.width < 0 || w.height < 0)) throw Error('OCR 返回的文字坐标异常');
   }
-  function readLine(words) {
-    return words.slice().sort((a, b) => a.x - b.x).map(w => w.text).join('').trim();
+  // Only retain source text when removing the page font leaves the same visible glyph.
+  function glyphChecker(doc) {
+    const canvas = doc.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw Error('当前页面无法核对字体');
+    const cache = new Map();
+    function draw(char, family) {
+      ctx.clearRect(0, 0, 64, 64);
+      ctx.font = `${FONT_SIZE}px ${family}`;
+      ctx.fillText(char, 6, 46);
+      return new Uint32Array(ctx.getImageData(0, 0, 64, 64).data.buffer);
+    }
+    return (char, family) => {
+      if (/\s/u.test(char)) return true;
+      const key = family + '\n' + char;
+      if (!cache.has(key)) {
+        const fallback = family.split(',').filter(name => !/font-cxsecret/i.test(name)).join(',') || 'sans-serif';
+        const pixels = draw(char, family);
+        const reference = draw(char, fallback);
+        cache.set(key, pixels.some(Boolean) && pixels.every((value, i) => value === reference[i]));
+      }
+      return cache.get(key);
+    };
   }
-  function readPositionedLine(words, row, fontSize, lineHeight) {
-    return readLine(words.filter(w => w.x >= row.x - 10 && w.x + w.width <= row.endX + 10 &&
-      Math.abs(w.y + w.height / 2 - (row.y + fontSize / 2)) < lineHeight / 2));
+  function readPositionedLine(words, row, size, lineHeight, ctx, position = row) {
+    const line = words.filter(w => w.x >= position.x - 10 && w.x + w.width <= position.endX + 10 &&
+      Math.abs(w.y + w.height / 2 - (position.y + size / 2)) < lineHeight / 2);
+    // Use glyph locations, so OCR merging brackets into a zero or splitting one Han
+    // character cannot shift the rest of the text by one position.
+    const chars = [];
+    for (const word of line) {
+      const letters = Array.from(word.text.trim());
+      letters.forEach((text, index) => {
+        chars.push({ text, center: word.x + word.width * (index + 0.5) / letters.length });
+      });
+    }
+    ctx.font = position.font;
+    let source = '', output = '', left = position.x;
+    for (const char of row.text) {
+      source += char;
+      const right = position.x + ctx.measureText(source).width;
+      if (row.preserved.has(char)) output += char;
+      else {
+        const hits = chars.filter(item => item.center >= left && item.center < right);
+        if (hits.length !== 1 || (/\p{Script=Han}/u.test(char) && !/\p{Script=Han}/u.test(hits[0].text))) return '';
+        output += hits[0].text;
+      }
+      left = right;
+    }
+    return output;
   }
   function renderRetry(doc, row) {
     const canvas = doc.createElement('canvas');
@@ -43,7 +88,7 @@
     const single = [...row.text].length === 1;
     const size = Math.min(76, Math.floor(FONT_SIZE * 1440 / Math.max(1, row.endX - row.x)));
     const lineHeight = size + 32;
-    const font = `${size}px ${row.family}`;
+    const font = `bold ${size}px ${row.family}`;
     const anchorFont = `${size}px sans-serif`;
     const prefix = '待识别：', suffix = '，本行结束。';
     ctx.font = anchorFont;
@@ -59,7 +104,7 @@
     ctx.fillStyle = 'black';
     ctx.textBaseline = 'top';
     // Render several independent lines for a one-character answer and require agreement.
-    const positions = Array.from({ length: copies }, (_, i) => ({ x, endX, y: 40 + i * lineHeight }));
+    const positions = Array.from({ length: copies }, (_, i) => ({ x, endX, y: 40 + i * lineHeight, font }));
     for (const position of positions) {
       ctx.font = anchorFont;
       ctx.fillText(prefix, 48, position.y);
@@ -72,18 +117,15 @@
   async function prepare(questions, payload, recognize, cancelled = () => false) {
     const started = performance.now();
     const fields = collectFields(questions, payload);
-    if (!fields.length) return { payload, diagnostics: { fields: 0, pages: 0, retries: 0, renderMs: 0, ocrMs: 0, totalMs: 0, hidden: document.hidden }, changes: [] };
+    if (!fields.length) return { payload, diagnostics: { fields: 0, preservedFields: 0, pages: 0, retries: 0, renderMs: 0, ocrMs: 0, totalMs: 0, hidden: document.hidden }, changes: [] };
     for (const doc of new Set(fields.map(f => f.element.ownerDocument))) {
       await doc.fonts.ready;
       if (![...doc.fonts].some(font => /font-cxsecret/i.test(font.family) && font.status === 'loaded')) throw Error('替换字体尚未成功加载，请稍后重试');
     }
     const pages = [], replacements = new Map();
     let rows = [], ocrMs = 0, renderMs = 0, retries = 0;
-    const doc = fields[0].element.ownerDocument;
-    const canvas = doc.createElement('canvas');
-    canvas.width = WIDTH;
-    let ctx = canvas.getContext('2d');
-    if (!ctx) throw Error('当前页面无法生成 OCR 图片');
+    let doc, canvas, ctx, unchanged;
+    let preservedFields = 0;
     const recognizeImage = async png => {
       if (cancelled()) throw Error('已停止 OCR');
       const reply = await recognize(png);
@@ -99,7 +141,7 @@
       const { png, positions, size, lineHeight } = renderRetry(doc, row);
       renderMs += performance.now() - start;
       const words = await recognizeImage(png);
-      const texts = positions.map(position => readPositionedLine(words, position, size, lineHeight));
+      const texts = positions.map(position => readPositionedLine(words, row, size, lineHeight, ctx, position));
       if (positions.length === 1) return texts[0];
       const chars = texts.filter(text => [...text].length === 1);
       return chars.length >= 2 && chars.every(char => char === chars[0]) ? chars[0] : '';
@@ -123,7 +165,7 @@
       renderMs += performance.now() - renderStart;
       const words = await recognizeImage(png);
       for (const row of rows) {
-        let text = readPositionedLine(words, row, FONT_SIZE, LINE);
+        let text = readPositionedLine(words, row, FONT_SIZE, LINE, ctx);
         if (!text) text = await retryRow(row);
         if (!text) throw Error(`OCR 重试后仍未识别${row.location}，已停止本次处理。请核对原题`);
         replacements.set(row.key, (replacements.get(row.key) || '') + text);
@@ -132,9 +174,27 @@
       rows = [];
     };
     for (const field of fields) {
+      if (cancelled()) throw Error('已停止 OCR');
       if (!field.element.isConnected) throw Error('OCR 期间题目已变化，请重新预览');
-      const family = field.element.ownerDocument.defaultView.getComputedStyle(field.element).fontFamily;
-      const font = `${FONT_SIZE}px ${family}`;
+      if (field.element.ownerDocument !== doc) {
+        await flush();
+        doc = field.element.ownerDocument;
+        canvas = doc.createElement('canvas');
+        canvas.width = WIDTH;
+        ctx = canvas.getContext('2d');
+        if (!ctx) throw Error('当前页面无法生成 OCR 图片');
+        unchanged = glyphChecker(doc);
+      }
+      const family = doc.defaultView.getComputedStyle(field.element).fontFamily;
+      const unique = new Set(field.text);
+      const preserved = new Set([...unique].filter(char => unchanged(char, family)));
+      if (unique.size === preserved.size) {
+        replacements.set(field.key, field.text);
+        preservedFields++;
+        continue;
+      }
+      // Heavier strokes reduce false splits between a radical and the rest of a character.
+      const font = `bold ${FONT_SIZE}px ${family}`;
       ctx.font = font;
       const wrapped = [];
       let line = '';
@@ -146,15 +206,16 @@
       if (!wrapped.length || wrapped.length * LINE + 40 > MAX_HEIGHT) throw Error('单个题目字段过长，无法安全分块');
       if ((rows.length + wrapped.length) * LINE + 40 > MAX_HEIGHT) await flush();
       if (pages.length >= 20) throw Error('OCR 图片数量达到实验上限');
-      rows.push(...wrapped.map(text => ({ key: field.key, location: field.location, text, font, family })));
+      rows.push(...wrapped.map(text => ({ key: field.key, location: field.location, text, font, family, preserved })));
     }
     await flush();
+    if (fields.some(field => !field.element.isConnected)) throw Error('OCR 期间题目已变化，请重新预览');
     const result = payload.map((q, i) => ({ ...q, question: replacements.get(`q${i}`) || q.question,
       options: q.options.map((o, j) => ({ ...o, text: replacements.get(`o${i}_${j}`) || o.text })) }));
     if (result.some(q => !q.question || q.question.length > 500 || q.options.some(o => !o.text || o.text.length > 500))) throw Error('OCR 文字长度异常');
     return { payload: result,
       changes: fields.map(f => ({ key: f.key, original: clean(f.text), recognized: replacements.get(f.key) })),
-      diagnostics: { fields: fields.length, pages: pages.length, retries, renderMs: Math.round(renderMs), ocrMs,
+      diagnostics: { fields: fields.length - preservedFields, preservedFields, pages: pages.length, retries, renderMs: Math.round(renderMs), ocrMs,
         totalMs: Math.round(performance.now() - started), hidden: document.hidden } };
   }
   globalThis.__chaoxingLocalOCR = { prepare, supportsLineRetry: true };

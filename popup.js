@@ -262,7 +262,9 @@ $('preview-ocr').addEventListener('click', async () => {
     $('ocr-preview').open = true;
     $('ocr-status').textContent = (homeworkPage
       ? `共 ${value.count} 题，待填 ${value.pending} 题，已有 ${value.answered} 题，需手动 ${value.unsupported.length} 题。`
-      : '') + `预览 ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR`;
+      : '') + `预览 ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR` +
+      (value.diagnostics.preservedFields ? ` · ${value.diagnostics.preservedFields} 个字段保留原文` : '') +
+      (value.diagnostics.retries ? ` · 补识 ${value.diagnostics.retries} 行` : '');
   } catch (error) {
     $('ocr-status').textContent = /Receiving end does not exist|Could not establish connection|Extension context invalidated/i.test(error.message)
       ? '课程页未加载新版脚本，请关闭弹窗并刷新课程页后重试。' : error.message;
