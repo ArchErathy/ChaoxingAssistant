@@ -21,7 +21,7 @@ function requestOcrHost(type, data = {}, tabId = null) {
       const reason = chrome.runtime.lastError?.message || '本地 OCR 连接已断开';
       if (ocrPort !== port) return;
       ocrPort = null;
-      for (const request of ocrPending.values()) { clearTimeout(request.timer); request.reject(Error(reason + '；请先运行主线包的 install-ocr.cmd')); }
+      for (const request of ocrPending.values()) { clearTimeout(request.timer); request.reject(Error(reason + '；请从扩展首页复制 ID，打开 OCR工作台.cmd 检查或修复')); }
       ocrPending.clear();
     });
   }

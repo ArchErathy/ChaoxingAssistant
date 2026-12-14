@@ -1,18 +1,17 @@
-param(
+﻿param(
     [ValidateSet('Chrome', 'Edge')][string]$Browser = 'Chrome',
     [switch]$PromptForBrowser
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ocr-registration.ps1')
 if ($PromptForBrowser) {
-    $choice = (Read-Host 'Browser (Chrome or Edge, Enter for Chrome)').Trim()
-    if ($choice -in 'Chrome', 'Edge') { $Browser = $choice }
-    elseif ($choice) { throw 'Choose Chrome or Edge.' }
+    & (Join-Path $PSScriptRoot 'ocr-workbench.ps1') -Browser $Browser -ShowRemoval
+    return
 }
-$browserRegistry = @{ Chrome = 'Google\Chrome'; Edge = 'Microsoft\Edge' }
-$registryPath = "HKCU:\Software\$($browserRegistry[$Browser])\NativeMessagingHosts\com.erathy.chaoxing_ocr"
-$manifestPath = Join-Path $PSScriptRoot 'native-host\manifest.installed.json'
-if (Test-Path -LiteralPath $registryPath) {
-    if ((Get-Item -LiteralPath $registryPath).GetValue('') -ne $manifestPath) { throw 'Registration belongs to another directory; not removed.' }
-    Remove-Item -LiteralPath $registryPath
+
+$previous = Get-OcrRegistration $Browser
+if ($previous -and $previous -ne $ocrManifest) {
+    throw "OCR 已注册到 $previous 。请双击 OCR工作台.cmd，确认迁移或解除注册。"
 }
-Write-Output "Local OCR registration cleared for $Browser."
+Invoke-OcrChange { Remove-OcrRegistration $Browser $previous }
+Write-Output "OCR registration updated for $Browser."

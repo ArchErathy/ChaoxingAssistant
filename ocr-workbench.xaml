@@ -1,0 +1,47 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Title="学习通助手 · OCR 工作台" Width="508" SizeToContent="Height" ResizeMode="CanMinimize"
+ WindowStartupLocation="CenterScreen" Background="#F3F6FB" Foreground="#162D46" FontFamily="Microsoft YaHei UI" FontSize="14">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Padding" Value="14,9"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="#E3EBF6"/><Setter Property="Foreground" Value="#14466F"/>
+   <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style>
+ </Window.Resources>
+ <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="#F3F6FB">
+ <StackPanel Margin="24,20">
+  <DockPanel>
+   <ComboBox Name="Browser" DockPanel.Dock="Right" Width="116" Padding="8,5">
+    <ComboBoxItem>Chrome</ComboBoxItem><ComboBoxItem>Edge</ComboBoxItem>
+   </ComboBox>
+   <TextBlock FontSize="22" FontWeight="Bold">本地 OCR 工作台</TextBlock>
+  </DockPanel>
+  <TextBlock Name="Version" Margin="0,5,0,16" Foreground="#51677D"/>
+  <Border Background="White" CornerRadius="9" Padding="16">
+   <StackPanel>
+    <TextBlock Name="State" FontSize="16" FontWeight="Bold"/>
+    <TextBlock Name="Engine" Margin="0,6,0,10"/>
+    <TextBlock Text="当前注册位置" Foreground="#51677D" FontSize="12"/>
+    <TextBlock Name="Previous" FontSize="13" MaxHeight="58" TextTrimming="CharacterEllipsis"/>
+    <TextBlock Text="本次安装目录" Margin="0,8,0,0" Foreground="#51677D" FontSize="12"/>
+    <TextBlock Name="Folder" FontSize="13" MaxHeight="58" TextTrimming="CharacterEllipsis"/>
+   </StackPanel>
+  </Border>
+  <TextBlock Margin="0,18,0,6" FontWeight="SemiBold">扩展 ID</TextBlock>
+  <TextBlock Foreground="#51677D" FontSize="13">在扩展首页点「复制 ID」，粘贴到下方。请勿填写 API Key。</TextBlock>
+  <TextBox Name="ExtensionId" Margin="0,8,0,14" FontFamily="Consolas" FontSize="17" Padding="8" BorderBrush="#ABBFD4"/>
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Button Name="Install" Background="#176CCE" Foreground="White" FontWeight="Bold" Content="一键安装 / 更新 OCR"/>
+   <Button Name="Check" Grid.Column="1" Margin="10,0,0,0" Content="重新检查"/>
+  </Grid>
+  <TextBlock Name="Result" Margin="0,14,0,10" MinHeight="42"/>
+  <DockPanel>
+   <Button Name="Remove" DockPanel.Dock="Right" Foreground="#A6332B" Content="解除注册"/>
+   <Button Name="Directory" DockPanel.Dock="Left" Content="打开目录" Margin="0,0,8,0"/>
+   <Button Name="Guide" HorizontalAlignment="Left" Content="使用说明"/>
+  </DockPanel>
+ </StackPanel>
+ </ScrollViewer>
+</Window>
