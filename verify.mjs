@@ -99,6 +99,39 @@ const truncated = await send({ type: 'answer', questions, signature: '1:truncate
 assert.equal(truncated.ok, false, '两次截断后不可选择或提交答案');
 assert.match(truncated.error, /未完整结束/);
 
+const twoQuestions = [questions[0], { ...questions[0], id: 2 }];
+const answerChoice = (answers, uncertainIds = []) =>
+  ({ finish_reason: 'stop', content: JSON.stringify({ answers, uncertainIds }) });
+const runTwoQuestions = async (tabId, ...outputs) => {
+  replies.push(...outputs);
+  assert.equal((await send({ type: 'start', tabId, apiKey: 'test-only', mode: 'course', autoSubmit: true })).ok, true);
+  return send({ type: 'answer', questions: twoQuestions, signature: 'missing-test' }, { tab: { id: tabId, url } });
+};
+const firstAnswer = { id: 1, letters: ['A'] };
+const secondAnswer = { id: 2, letters: ['B'] };
+const recovered = await runTwoQuestions(30, answerChoice([firstAnswer]), answerChoice([secondAnswer], [2]));
+assert.equal(recovered.ok, true);
+assert.deepEqual(JSON.parse(JSON.stringify(recovered.value.answers)), [firstAnswer, secondAnswer]);
+assert.deepEqual(JSON.parse(JSON.stringify(recovered.value.uncertainIds)), [2]);
+assert.equal(recovered.value.autoSubmit, false);
+const retryPayload = JSON.parse(requestBodies.at(-1).messages.at(-1).content);
+assert.deepEqual(retryPayload.questions.map((question) => question.id), [2]);
+assert.deepEqual(retryPayload.requiredIds, [2]);
+assert.equal((await send({ type: 'status', tabId: 30 })).value.completed, 1);
+
+const incomplete = await runTwoQuestions(31, answerChoice([secondAnswer]), answerChoice([]));
+assert.equal(incomplete.ok, false);
+assert.match(incomplete.error, /补问后仍缺第 1 题/);
+assert.equal((await send({ type: 'status', tabId: 31 })).value.completed, 0);
+const beforeDuplicate = fetchCount;
+const duplicate = await runTwoQuestions(32, answerChoice([firstAnswer, firstAnswer]));
+assert.equal(duplicate.ok, false);
+assert.match(duplicate.error, /答案格式异常/);
+assert.equal(fetchCount - beforeDuplicate, 1);
+const wrongId = await runTwoQuestions(33, answerChoice([firstAnswer]), answerChoice([firstAnswer]));
+assert.equal(wrongId.ok, false, '补问时用错题号不能覆盖已校验答案');
+assert.equal((await send({ type: 'status', tabId: 33 })).value.completed, 0);
+
 let content = readFileSync(join(root, 'content.js'), 'utf8');
 content = content.replace(/\}\)\(\);\s*$/, 'window.__test = { incompleteWarning, clickOption, playVideo, playSectionVideos, isBuffering, restartStalledPlayback, progressMoved, findVideo, applySpeed, skipCompletedVideos };})();');
 const win = {};
