@@ -4,6 +4,10 @@
 
 面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.7.0**，采用 [MIT 许可证](LICENSE)。
 
+> **想测试 DeepSeek 视觉诊断？** [使用与排错教程](docs/visual-diagnosis.md) · [下载独立测试版](https://github.com/ArchErathy/ChaoxingAssistant/archive/refs/heads/codex/recovery-beta.zip)
+>
+> 当前 `main` 分支 0.7.0 的视觉功能用于识题。课程页「截图诊断一次」在 `codex/recovery-beta` 分支。可先用测试包里的 `rehearse.html` 免费演练，再决定是否发送课程截图进行付费诊断。
+
 课程模式支持跳过已完成视频、同节多视频、暂停恢复、手动倍速和异常通知。章节测验支持单选、多选、判断、填空及简答，可选择填写后核对或自动提交。
 
 课程标签按名称和内容识别。视频后遇到普通参考资料时，优先进入同节测验，没有测验就换节。直接在资料页启动时会先检查本节视频。单独成节的章节测验在连续模式中处理，只播放视频时保留。平台提示有未完成任务时，请手动核对。

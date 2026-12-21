@@ -1,6 +1,8 @@
 学习通自动刷课与考试助手 0.7.0｜使用说明
 打包日期：2026-12-21
 
+需要测试 DeepSeek 课程截图诊断时，请先看 docs/visual-diagnosis.md。此功能需单独下载测试分支，0.7.0 没有这个按钮。
+
 适用 Windows 10/11 上的 Chrome 和 Microsoft Edge。扩展与本地 OCR 安装程序随包提供。
 
 一、首次安装
