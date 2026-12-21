@@ -51,6 +51,7 @@ function cancelOcr(tabId) {
 }
 
 import './models.js';
+import { recoveryPage, diagnosePage } from './recovery-worker.mjs';
 const models = globalThis.assistantModels;
 const controllers = new Map();
 const inFlight = new Set();
@@ -335,7 +336,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (isHomework && ![8, 100].includes(homeworkLimit)) throw Error('作业题数上限不受支持');
       const isExam = /\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/.test(tab.url);
       if (isExam && !/^[a-f0-9]{64}$/.test(message.examKey || '')) throw Error('请从考试模式启动');
-      const target = models.resolve(mode === 'video' ? {} : message.engine);
+      const recovery = message.recovery === true;
+      const target = models.resolve(mode === 'video' && !recovery ? {} : message.engine);
+      if (recovery && (sender.tab || sender.url !== chrome.runtime.getURL('popup.html') ||
+          !recoveryPage(tab.url) || !['course','video'].includes(mode) || !target.ds || target.model !== 'deepseek-flash' ||
+          typeof message.apiKey !== 'string' || !message.apiKey.trim()))
+        throw Error('请从 HTTPS 课程页使用 DeepSeek Flash 启用异常恢复');
       if (!target.ds && (!isPanel(sender) || sender.tab ||
           !await chrome.permissions.contains({ origins: [target.origin] }))) throw Error('请在面板中授权所选服务的接口域名');
       const engine = { provider: target.provider, model: target.model, effort: target.effort };
@@ -344,8 +350,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const vision = message.vision === true && mode !== 'video';
       if (vision && (sender.tab || !isPanel(sender) || !target.ds || target.model !== 'deepseek-flash'))
         throw Error('请在扩展面板选择 DeepSeek Flash 后启用视觉识别');
-      const state = { engine, vision, examKey: isExam ? message.examKey : null, searchMode, searchHistory: [],
-        useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' ? '' : message.apiKey.trim(), mode, speed,
+      const state = { engine, vision, recovery, runId: recovery ? crypto.randomUUID() : null, examKey: isExam ? message.examKey : null, searchMode, searchHistory: [],
+        useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' && !recovery ? '' : message.apiKey.trim(), mode, speed,
         mute: message.mute !== false,
         autoSubmit: !isExam && !isHomework && mode !== 'video' && message.autoSubmit === true,
         allowUncertainSubmit: !isExam && mode === 'course' && message.autoSubmit === true && message.allowUncertainSubmit === true,
@@ -384,6 +390,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!fromHomework && !isCourseUrl(sender.tab?.url)) throw Error('请求不是来自学习通课程或作业页面');
     if (state?.enabled && fromHomework !== isHomeworkTask) throw Error('当前任务与页面类型不匹配');
     if (fromHomework && (sender.tab.id !== tabId || sender.frameId !== 0)) throw Error('作业请求必须来自当前作业主页面');
+    if (message.type === 'diagnosePage')
+      return diagnosePage({message,sender,tabId,state,readState,controllers,models});
     if (message.type === 'ocrRecognize') {
       if (sender.tab.id !== tabId || (state?.enabled ? !state.useOcr : message.preview !== true)) throw Error('当前未启用 OCR 或预览');
       if (typeof message.png !== 'string' || message.png.length > 12000000 || !/^[A-Za-z0-9+/]+=*$/.test(message.png)) throw Error('OCR 图片格式异常');
@@ -441,6 +449,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'report') {
       if (state?.enabled) {
         const update = { ...state, status: String(message.status || '').slice(0, 150) };
+        if (state.recovery && /^AI (异常诊断|诊断|辅助恢复) · /.test(update.status)) {
+          update.recoveryLog = [...(state.recoveryLog || []), update.status].slice(-12);
+        }
         if (isHomeworkTask) {
           for (const key of ['homeworkReview', 'homeworkUnsupported']) {
             if (Array.isArray(message[key])) update[key] = [...new Set(message[key].slice(0, 100)
@@ -452,7 +463,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return { ok: true };
     }
     if (message.type === 'answer') {
-      if (!state?.enabled || !state.apiKey) throw Error('扩展未启动或 Key 已失效');
+      if (!state?.enabled || !state.apiKey || state.mode === 'video') throw Error('扩展未启动或 Key 已失效');
       checkQuestions(message.questions);
       if (message.images?.length && (sender.tab?.id !== tabId || (sender.frameId ?? 0) !== 0))
         throw Error('视觉识别仅限当前任务的主页面');
@@ -538,6 +549,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   cancelOcr(tabId);
   controllers.get(tabId)?.abort();
   pauseNotices.delete(tabId);
+  chrome.storage.session.remove('recovery_' + tabId);
   chrome.storage.session.remove(keyFor(tabId));
 });
 

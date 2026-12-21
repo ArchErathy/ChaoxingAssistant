@@ -3,11 +3,17 @@ let tabId = null;
 let previewBusy = false;
 let startBusy = false;
 let homeworkPage = false;
+let wasRunning = false;
 const isHomeworkUrl = (url = '') => /^https:\/\/([a-z0-9-]+\.)*chaoxing\.com\/mooc-ans\/mooc2\/work\/dowork\/?(?:[?#]|$)/i.test(url);
 const modelPanel = globalThis.modelPanel;
 function updateReviewControls(running = false) {
   const videoOnly = $('mode').value === 'video';
-  $('key-block').hidden = videoOnly;
+  const canRecover = videoOnly || $('mode').value === 'course';
+  $('recovery-controls').hidden = !canRecover;
+  if (!canRecover) $('recovery').checked = false;
+  $('recovery').disabled = running || startBusy || previewBusy;
+  $('recovery-note').hidden = !$('recovery').checked;
+  $('key-block').hidden = videoOnly && !$('recovery').checked;
   const quiz = $('mode').value === 'quiz';
   $('speed-field').hidden = quiz;
   $('mute').parentElement.hidden = quiz;
@@ -38,7 +44,7 @@ async function loadHomeworkScript() {
 }
 async function checkCourseScript() {
   const reply = await chrome.tabs.sendMessage(tabId, { type: 'courseReady' }).catch(() => null);
-  const ready = reply?.ok === true;
+  const ready = reply?.ok === true && (!$('recovery').checked || reply.recoveryReady);
   $('course-update').hidden = ready;
   return ready;
 }
@@ -66,6 +72,8 @@ async function refresh(syncControls = false) {
     $('status').textContent = state.enabled
       ? (homeworkPage || state.mode === 'video' ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
       : (state.status || '未启动').replace(/^已停止(?=：)/, '上次运行已停止');
+    $('recovery-history').hidden = !state.recoveryLog?.length;
+    $('recovery-log').textContent = (state.recoveryLog || []).join('\n');
     if (state.notificationError) $('notification-result').textContent = state.notificationError;
     $('progress').textContent = homeworkPage
       ? (state.enabled ? `本轮已请求 ${state.homeworkRequested || 0} / ${state.homeworkLimit} 题` : '')
@@ -79,6 +87,8 @@ async function refresh(syncControls = false) {
     $('mode').disabled = state.enabled || startBusy || homeworkPage;
     $('mute').disabled = state.enabled;
     modelPanel.syncRun(state);
+    if (state.enabled || wasRunning) $('recovery').checked = !!(state.enabled && state.recovery);
+    wasRunning = !!state.enabled;
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
       if (state.enabled) $('mode').value = ['course', 'video', 'homework'].includes(state.mode) ? state.mode : 'quiz';
@@ -128,7 +138,12 @@ $('start').addEventListener('click', async () => {
   updateReviewControls(false);
   try {
     const mode = $('mode').value;
-    const settings = mode === 'video' ? null : modelPanel.selection();
+    const recovery = $('recovery').checked;
+    const settings = mode === 'video' && !recovery ? null : modelPanel.selection();
+    if (recovery && (!settings.target.ds || settings.target.model !== 'deepseek-flash')) {
+      $('model-settings').open = true;
+      throw Error('AI 异常恢复仅支持 DeepSeek Flash，请切换模型或取消勾选');
+    }
     if (settings) await modelPanel.authorize(settings);
     if (!homeworkPage && !await checkCourseScript()) {
       throw Error('尚未连接课程页的新脚本。请保留已填写的内容，刷新课程页后重试。');
@@ -144,7 +159,7 @@ $('start').addEventListener('click', async () => {
     const searchMode = homeworkPage ? $('homework-search-mode').value : 'off';
     if (settings) await modelPanel.save(settings);
     if (homeworkPage) await loadHomeworkScript();
-    await message('start', { apiKey: settings?.key || '', engine: settings?.engine, vision, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
+    const started = await message('start', { recovery, apiKey: settings?.key || '', engine: settings?.engine, vision, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
       autoSubmit, allowUncertainSubmit });
     if (settings) {
       modelPanel.syncRun({ enabled: true, vision, engine: settings.engine, mode });
@@ -154,7 +169,7 @@ $('start').addEventListener('click', async () => {
     let reply;
     try { reply = await chrome.tabs.sendMessage(tabId, homeworkPage
       ? { type: 'homeworkStart', limit: homeworkLimit, useOcr, vision }
-      : { type: 'start', mode, speed, mute, useOcr, vision }); }
+      : { type: 'start', recovery, runId:started?.runId, mode, speed, mute, useOcr, vision }); }
     catch { await message('stop'); throw Error('页面未加载新版脚本，已取消启动。请刷新页面后重试。'); }
     if (reply?.ok !== true) {
       await message('stop');
@@ -171,6 +186,8 @@ $('reload-course').addEventListener('click', async () => {
     window.close();
   } catch (error) { $('error').textContent = error.message; }
 });
+$('recovery').onchange = () => updateReviewControls(!$('stop').disabled);
+$('rehearse').onclick = () => chrome.tabs.create({url: chrome.runtime.getURL('rehearse.html')});
 $('mode').addEventListener('change', () => {
   if ($('mode').value === 'video') $('vision').checked = false;
   updateReviewControls(!$('stop').disabled);
