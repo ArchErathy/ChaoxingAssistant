@@ -6,9 +6,12 @@
 
 ### AI 异常辅助恢复测试版
 
-单独测试视觉时，先停止运行，在视频页勾选「AI 异常辅助恢复」，选 DeepSeek Flash，点「截图诊断一次」。保持弹窗打开。每次点击仅发一次付费请求，显示画面状态、可辨认的小节编号和进度，不启动连播、不执行页面操作。
+**[DeepSeek 视觉诊断教程与排错](docs/visual-diagnosis.md)** · [反馈问题](https://github.com/ArchErathy/ChaoxingAssistant/issues/new?template=visual-diagnosis.md)
 
-建议单独解压加载，保留正式版。可直接在浏览器打开 [本地演练](rehearse.html) 试用六个模拟场景，无需登录和密钥。正式版与测试版不要同时启动同一门课。独立加载不会继承正式版 Key 或 OCR 绑定，演练和异常恢复本身均不依赖 OCR。
+- **免费演练**　下载解压后双击 `rehearse.html`，选场景，点「开始演练」。无需 Key 或 OCR。
+- **只看诊断结果**　先停止任务，在视频页打开「课程模式」→「只播放视频」→ 勾选「AI 异常辅助恢复」→ 选 DeepSeek Flash 并填入 Key → 点「截图诊断一次」。保持面板打开。课程可见区截图会发给 DeepSeek 并计费，不执行网页操作。
+
+建议独立安装测试版，保留正式版。新目录不会继承正式版的 Key 或 OCR 绑定。请勿同时启动两版。
 
 课程模式中选择「只播放视频」或「视频与测验」，根据需要勾选「AI 异常辅助恢复」，在模型与密钥里选 DeepSeek Flash。本次运行遇到课程加载超时、部分播放器故障、资料页未加载或无法识别的板块时，会将前台课程标签页可见范围内的截图发给 DeepSeek 计费分析，截图可能含个人信息。此设置与题图识别独立，默认关闭。详情见 [隐私说明](PRIVACY.md)。
 
@@ -42,7 +45,7 @@
 
 ## 安装和使用
 
-1. 下载仓库 ZIP 并完整解压到固定目录，或使用 `git clone https://github.com/ArchErathy/ChaoxingAssistant.git`。
+1. 下载仓库 ZIP 并完整解压到固定目录，或使用 `git clone --branch codex/recovery-beta --single-branch https://github.com/ArchErathy/ChaoxingAssistant.git ChaoxingAssistant-beta`。
 2. 在 Chrome 打开 `chrome://extensions`，或在 Edge 打开 `edge://extensions`。开启“开发人员模式”，选择“加载解压缩的扩展”，选中含 `manifest.json` 的目录。
 3. 刷新普通课程页，打开扩展首页并选择“课程模式”。只播放视频可以直接点“开始”。
 4. 需要 AI 时填写自己的 Key。首次运行可关闭“自动提交”，先用“仅当前测验 · 测试”核对识题和填写结果。
