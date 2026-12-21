@@ -73,6 +73,11 @@ assert.equal(calls,0);
 tab.active=true;changeDuringShot=false;
 assert.throws(()=>parseDecision(response('submit'),['retry']));
 assert.throws(()=>parseDecision(response('retry'),[]));
+assert.equal(parseDecision(response('resume','player'),['resume']).action,'resume');
+assert.throws(()=>parseDecision(response('resume','player'),[]));
+assert.throws(()=>parseDecision(response('resume','network'),['resume']));
+assert.equal((await sent({...msg,actions:['resume'],cause:'navigation'})).ok,false);
+assert.equal((await sent({...msg,actions:['retry','resume'],cause:'player'})).ok,false);
 assert.throws(()=>parseDecision(response('retry','notice'),['retry']));
 assert.throws(()=>parseDecision({finish_reason:'length'},[]));
 for(let i=1;i<=10;i++){

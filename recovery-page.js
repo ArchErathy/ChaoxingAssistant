@@ -2,7 +2,7 @@
 globalThis.courseRecovery = (() => {
   const clean = value => String(value || '').replace(/\s+/g,' ').trim();
   const risk = /提交|交卷|未完成|尚未|任务点|考试|测验|答题|作业|确认|是否|验证|密码|登录|支付|购买|授权|同意|切换|离开|签[到退]|继续学习|下一[节章步]|请勿|禁止/;
-  const labels = {loading:'仍在加载',network:'加载失败',notice:'普通提示',layout:'陌生布局',manual:'需人工处理'};
+  const labels = {loading:'仍在加载',network:'加载失败',notice:'普通提示',layout:'陌生布局',player:'视频暂停',manual:'需人工处理'};
   const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
   function inspect() {
     const masks=[], actions=new Map(), dialogs=[];
@@ -52,7 +52,26 @@ globalThis.courseRecovery = (() => {
     return {size,masks,actions,dialogs};
   }
 
-  async function recover({cause,runId,send,report,stopped,ready,context,sleep=delay}) {
+  function canResume(video) {
+    if (!video?.isConnected || !video.paused || video.ended || video.seeking || video.error ||
+        (!video.readyState && !video.currentSrc && !video.getAttribute('src') && !video.querySelector('source[src]')) ||
+        video.ownerDocument.visibilityState !== 'visible') return false;
+    const rect = video.getBoundingClientRect();
+    const view = video.ownerDocument.defaultView;
+    if (rect.width < 100 || rect.height < 60 || rect.right <= 0 || rect.bottom <= 0 ||
+        rect.left >= view.innerWidth || rect.top >= view.innerHeight) return false;
+    let doc = video.ownerDocument;
+    while (doc !== document) {
+      const frame = doc.defaultView.frameElement;
+      if (!frame) return false;
+      const r = frame.getBoundingClientRect();
+      doc = frame.ownerDocument;
+      if (doc.elementFromPoint(r.left + r.width/2, r.top + r.height/2) !== frame) return false;
+    }
+    return true;
+  }
+
+  async function recover({cause,runId,send,report,stopped,ready,context,player,sleep=delay}) {
     const start=Date.now(), initial=context(), url=location.href;
     const guard=()=>{
       if(stopped() || Date.now()-start>=60000 || location.href!==url || initial!==context())
@@ -66,13 +85,23 @@ globalThis.courseRecovery = (() => {
       await report('AI 异常诊断 · 第 '+n+'/3 次');
       guard();
       const before=inspect();
-      if (n>1 && !before.dialogs.length && ready()) return '页面已就绪';
-      const result=await send('diagnosePage',{runId,cause,size:before.size,masks:before.masks,actions:[...before.actions.keys()]});
+      if (!before.dialogs.length && ready()) return '页面已就绪';
+      const video = !before.dialogs.length && cause==='player' ? player?.() : null;
+      const actions = canResume(video) ? ['resume'] : [...before.actions.keys()];
+      const result=await send('diagnosePage',{runId,cause,size:before.size,masks:before.masks,actions});
       guard();
       const label=labels[result.kind] || '未知页面';
+      if (!['wait','manual',...actions].includes(result.action)) throw Error('模型返回了未提供的操作');
       if(result.action==='manual') throw Error(label+'，请人工检查');
       const next=inspect();
-      if(result.action!=='wait') {
+      if (!next.dialogs.length && ready()) return '页面已就绪';
+      if (result.action === 'resume') {
+        if (!actions.includes('resume') || next.dialogs.length || player() !== video || !canResume(video) ||
+            String(before.size)!==String(next.size)) throw Error('播放器或页面已变化，取消续播');
+        if (attempts.has('resume')) throw Error('本次异常已尝试续播，未重复操作');
+        attempts.set('resume',1);
+        Promise.resolve(video.play()).catch(()=>{});
+      } else if(result.action!=='wait') {
         const target=before.actions.get(result.action), live=next.actions.get(result.action);
         if(!target || !live || target.node!==live.node || target.dialog!==live.dialog || target.text!==live.text ||
            !live.node.isConnected || String(before.size)!==String(next.size))
@@ -82,13 +111,18 @@ globalThis.courseRecovery = (() => {
         attempts.set(result.action,count+1);
         live.node.click();
       }
-      await report('AI 诊断 · '+label+' · '+({wait:'等待',retry:'已点重试',dismiss:'已关提示'})[result.action]);
-      await sleep(2100);
-      guard();
-      const after=inspect();
-      if (!after.dialogs.length && ready()) return label;
-      if (result.action!=='wait' && after.actions.get(result.action)?.node===next.actions.get(result.action)?.node)
-        throw Error('操作后弹窗没有变化，请人工检查');
+      await report('AI 诊断 · '+label+' · '+({wait:'等待',retry:'已点重试',dismiss:'已关提示',resume:'已请求续播'})[result.action]);
+      // Give slow frames a chance to settle without paying for more screenshots.
+      for (let check=0; check<4; check++) {
+        await sleep(check===0 ? 2100 : 900);
+        guard();
+        const after=inspect();
+        if (!after.dialogs.length && ready()) return label;
+        const target = next.actions.get(result.action);
+        if (target && check===3 && after.actions.get(result.action)?.node===target.node)
+          throw Error('操作后弹窗没有变化，请人工检查');
+        if (after.dialogs.length && !target) break;
+      }
     }
     throw Error('诊断到达次数或时间上限，未恢复');
   }

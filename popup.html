@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.8 β2</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.8 β3</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
   <section id="course-update" hidden>
@@ -46,8 +46,8 @@
     <details id="ocr-preview"><summary>识题预览 · 不调用 AI</summary><pre id="ocr-result"></pre></details>
   </section>
   <section id="recovery-controls">
-    <label class="check"><input type="checkbox" id="recovery">AI 异常辅助恢复 <small>测试</small></label>
-    <p class="hint" id="recovery-note" hidden>仅本次。异常时将前台课程可见区截图发给 DeepSeek Flash，可能含个人信息，按量计费。只允许等待、重试加载、关闭普通提示。</p>
+    <label class="check"><input type="checkbox" id="recovery">AI 异常辅助恢复 <small>恢复后自动继续</small></label>
+    <p class="hint" id="recovery-note" hidden>点「开始」后生效。故障时发送前台课程截图给 DeepSeek Flash，可能含个人信息，按量计费。仅允许等待、重试、关普通提示和续播。手动停止后不会重启。</p>
     <div id="diagnosis-tools" hidden>
       <button class="secondary" type="button" id="diagnose-once">截图诊断一次 · 计费，不执行操作</button>
       <p class="hint" role="status" id="diagnosis-result"></p>

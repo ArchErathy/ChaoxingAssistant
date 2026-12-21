@@ -90,6 +90,7 @@ async function refresh(syncControls = false) {
     $('mute').disabled = state.enabled;
     modelPanel.syncRun(state);
     if (state.enabled || wasRunning) $('recovery').checked = !!(state.enabled && state.recovery);
+    activeRecoveryRun = state.enabled && state.recovery ? state.runId : null;
     wasRunning = !!state.enabled;
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
@@ -132,9 +133,10 @@ async function init() {
   setInterval(refresh, 1500);
 }
 let diagnosisNonce = null;
+let activeRecoveryRun = null;
 chrome.runtime.onMessage?.addListener((request, sender, reply) => {
-  if (request.type !== 'checkDiagnosisFocus' || !diagnosisNonce || sender.tab ||
-      request.nonce !== diagnosisNonce || request.tabId !== tabId) return;
+  if (request.type !== 'checkDiagnosisFocus' || !request.nonce || sender.tab ||
+      ![diagnosisNonce, activeRecoveryRun].includes(request.nonce) || request.tabId !== tabId) return;
   reply({focused: document.hasFocus() && document.visibilityState === 'visible'});
 });
 $('diagnose-once').addEventListener('click', async () => {
@@ -235,8 +237,8 @@ $('speed').addEventListener('change', async () => {
 $('stop').addEventListener('click', async () => {
   $('error').textContent = '';
   try {
-    await message('stop');
-    await chrome.tabs.sendMessage(tabId, { type: 'stop' }).catch(() => {});
+    activeRecoveryRun = null;
+    await Promise.all([message('stop'),chrome.tabs.sendMessage(tabId, { type: 'stop' }).catch(() => {})]);
     await refresh(true);
   } catch (error) { $('error').textContent = error.message; }
 });
