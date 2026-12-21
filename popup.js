@@ -4,34 +4,7 @@ let previewBusy = false;
 let startBusy = false;
 let homeworkPage = false;
 const isHomeworkUrl = (url = '') => /^https:\/\/([a-z0-9-]+\.)*chaoxing\.com\/mooc-ans\/mooc2\/work\/dowork\/?(?:[?#]|$)/i.test(url);
-const savedKeyName = 'rememberedDeepSeekKey';
-let canRememberKey = false;
-async function keyStorage() {
-  try {
-    if (typeof chrome.storage.local.setAccessLevel !== 'function') throw Error('unsupported');
-    await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-    canRememberKey = true;
-  } catch {
-    canRememberKey = false;
-    $('remember-key').checked = false;
-    $('remember-key').disabled = true;
-    $('key-status').textContent = '此浏览器不支持受限 Key 存储，仅使用本次会话。';
-    await chrome.storage.local.remove(savedKeyName);
-  }
-  return chrome.storage.local;
-}
-async function saveKeyPreference() {
-  const store = await keyStorage();
-  if (canRememberKey && $('remember-key').checked) {
-    const key = $('key').value.trim();
-    if (!key) throw Error('请先输入要保存的 Key');
-    await store.set({ [savedKeyName]: key });
-    $('key-status').textContent = '已保存在本机，重启浏览器后可继续使用。未加密，不会上传同步。';
-  } else {
-    await store.remove(savedKeyName);
-    $('key-status').textContent = '仅本次会话；已删除本机保存的 Key。';
-  }
-}
+const modelPanel = globalThis.modelPanel;
 function updateReviewControls(running = false) {
   const videoOnly = $('mode').value === 'video';
   $('key-block').hidden = videoOnly;
@@ -40,7 +13,7 @@ function updateReviewControls(running = false) {
   $('preview-ocr').disabled = running || startBusy || previewBusy || tabId === null;
   $('reload-course').disabled = running || startBusy || previewBusy;
   $('homework-limit').disabled = running || startBusy;
-  $('homework-search-mode').disabled = running || startBusy;
+  modelPanel.lock(running || startBusy || previewBusy);
   $('quiz-limit').disabled = running || videoOnly;
   $('submit').disabled = running || videoOnly || homeworkPage;
   if (videoOnly || homeworkPage) $('submit').checked = false;
@@ -116,14 +89,9 @@ async function refresh(syncControls = false) {
 }
 async function init() {
   updateReviewControls(false);
-  const saved = await (await keyStorage()).get(savedKeyName);
+  await modelPanel.init();
   const preferences = await chrome.storage.local.get('useLocalOcr');
   $('use-ocr').checked = preferences.useLocalOcr !== false;
-  if (typeof saved[savedKeyName] === 'string' && saved[savedKeyName]) {
-    $('key').value = saved[savedKeyName];
-    $('remember-key').checked = true;
-    $('key-status').textContent = '已载入本机保存的 Key（未加密，不上传同步）。';
-  }
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   homeworkPage = isHomeworkUrl(tab?.url);
   if (!tab || (!homeworkPage && !/^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/(?:mooc2-ans\/)?mycourse\/studentstudy/i.test(tab.url || ''))) {
@@ -147,15 +115,16 @@ $('start').addEventListener('click', async () => {
   if (tabId === null || startBusy || previewBusy) return;
   $('error').textContent = '';
   startBusy = true;
+  $('mode').disabled = true;
   $('start').disabled = true;
   updateReviewControls(false);
   try {
+    const mode = $('mode').value;
+    const settings = mode === 'video' ? null : modelPanel.selection();
+    if (settings) await modelPanel.authorize(settings);
     if (!homeworkPage && !await checkCourseScript()) {
       throw Error('尚未连接课程页的新脚本。请保留已填写的内容，刷新课程页后重试。');
     }
-    const key = $('key').value.trim();
-    const mode = $('mode').value;
-    if (mode !== 'video' && !key) throw Error('答题模式请输入 DeepSeek API Key');
     const autoSubmit = !homeworkPage && mode !== 'video' && $('submit').checked;
     const allowUncertainSubmit = autoSubmit && mode === 'course' && $('uncertain').checked;
     if (autoSubmit && !await confirmAutoSubmit(allowUncertainSubmit)) return;
@@ -164,9 +133,9 @@ $('start').addEventListener('click', async () => {
     const useOcr = mode !== 'video' && $('use-ocr').checked;
     const homeworkLimit = Number($('homework-limit').value);
     const searchMode = homeworkPage ? $('homework-search-mode').value : 'off';
-    if (mode !== 'video') await saveKeyPreference();
+    if (settings) await modelPanel.save(settings);
     if (homeworkPage) await loadHomeworkScript();
-    await message('start', { apiKey: key, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
+    await message('start', { apiKey: settings?.key || '', engine: settings?.engine, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
       autoSubmit, allowUncertainSubmit });
     if (!homeworkPage) $('key').value = '';
     let reply;
@@ -213,24 +182,8 @@ $('stop').addEventListener('click', async () => {
 });
 init().catch((error) => { $('status').textContent = '扩展初始化失败'; $('error').textContent = error.message; $('start').disabled = true; $('stop').disabled = true; });
 
-$('save-key').addEventListener('click', async () => {
-  try { await saveKeyPreference(); } catch (error) { $('key-status').textContent = error.message; }
-});
-$('remember-key').addEventListener('change', async () => {
-  if (!$('remember-key').checked) {
-    try { await saveKeyPreference(); } catch (error) { $('key-status').textContent = error.message; }
-  }
-});
-$('clear-key').addEventListener('click', async () => {
-  try {
-    await (await keyStorage()).remove(savedKeyName);
-    $('key').value = ''; $('remember-key').checked = false;
-    $('key-status').textContent = '本机已保存 Key 已清除。正在运行的任务如需停用，请点击停止。';
-  } catch (error) { $('key-status').textContent = error.message; }
-});
-
 $('use-ocr').addEventListener('change', async () => {
-  try { await (await keyStorage()).set({ useLocalOcr: $('use-ocr').checked }); }
+  try { await chrome.storage.local.set({ useLocalOcr: $('use-ocr').checked }); }
   catch (error) { $('ocr-status').textContent = error.message; }
 });
 $('check-ocr').addEventListener('click', async () => {
@@ -264,7 +217,8 @@ $('preview-ocr').addEventListener('click', async () => {
       ? `共 ${value.count} 题，待填 ${value.pending} 题，已有 ${value.answered} 题，需手动 ${value.unsupported.length} 题。`
       : '') + `预览 ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR` +
       (value.diagnostics.preservedFields ? ` · ${value.diagnostics.preservedFields} 个字段保留原文` : '') +
-      (value.diagnostics.retries ? ` · 补识 ${value.diagnostics.retries} 行` : '');
+      (value.diagnostics.retries ? ` · 补识 ${value.diagnostics.retries} 次` : '') +
+      (value.diagnostics.conflicts ? ` · 同字复核 ${value.diagnostics.conflicts} 处` : '');
   } catch (error) {
     $('ocr-status').textContent = /Receiving end does not exist|Could not establish connection|Extension context invalidated/i.test(error.message)
       ? '课程页未加载新版脚本，请关闭弹窗并刷新课程页后重试。' : error.message;

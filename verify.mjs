@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const state = new Map();
 let handler;
 let fetchCount = 0;
-const requestBodies = [];
+const requestBodies = [], destinations = [];
 const valid = '{"answers":[{"id":1,"letters":["A"]}],"uncertainIds":[]}';
 const uncertainAnswer = '{"answers":[{"id":1,"letters":["A"]}],"uncertainIds":[1]}';
 const replies = [
@@ -30,6 +30,7 @@ const chrome = {
     onRemoved: { addListener() {} } }
 };
 const fetch = async (_url, options) => {
+  destinations.push(_url);
   fetchCount++;
   requestBodies.push(JSON.parse(options.body));
   const reply = replies.shift();
@@ -132,8 +133,38 @@ const wrongId = await runTwoQuestions(33, answerChoice([firstAnswer]), answerCho
 assert.equal(wrongId.ok, false, '补问时用错题号不能覆盖已校验答案');
 assert.equal((await send({ type: 'status', tabId: 33 })).value.completed, 0);
 
+// External models have separate credentials and cannot use the DeepSeek search tool.
+const panel = { url: chrome.runtime.getURL('popup.html') };
+let permission = false;
+chrome.permissions = { contains: async ({origins}) => permission && origins.length === 1 };
+const startModel = engine => send({type:'start', mode:'quiz', tabId:44, engine, apiKey:'test-only'}, panel);
+assert.equal((await startModel({ provider:'constructor' })).ok, false);
+assert.equal((await startModel({ provider:'qwen' })).ok, false);
+permission = true;
+for (const [engine, endpoint, id] of [
+  [{provider:'qwen'}, 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
+  [{provider:'silicon',model:'Qwen/Test'}, 'https://api.siliconflow.cn/v1', 'Qwen/Test'],
+  [{provider:'router',model:'test/model'}, 'https://openrouter.ai/api/v1', 'test/model'],
+  [{provider:'deepseek',model:'deepseek-v4-pro'}, 'https://api.deepseek.com','deepseek-v4-pro'],
+  [{effort:'high'}, 'https://api.deepseek.com','deepseek-flash']
+]) {
+  const started = await startModel(engine);
+  assert.equal(started.ok,true,started.error);
+  const prior = destinations.length;
+  replies.push({finish_reason:'stop',content:'\x60\x60\x60json\n'+uncertainAnswer+'\n\x60\x60\x60'});
+  const result = await send({type:'answer',questions,signature:'model-test'}, {tab:{id:44,url}});
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(destinations.slice(prior),[endpoint+'/chat/completions']);
+  const body = requestBodies.at(-1);
+  assert.equal(body.model,id);
+  if (!id.startsWith('deepseek-')) assert.equal('thinking' in body || 'reasoning_effort' in body,false);
+  if (engine.effort) assert.equal(body.reasoning_effort,engine.effort);
+  await send({type:'stop',tabId:44});
+}
+console.log('通过：多服务路由、权限拒绝、模型参数、JSON 代码块');
+
 let content = readFileSync(join(root, 'content.js'), 'utf8');
-content = content.replace(/\}\)\(\);\s*$/, 'window.__test = { incompleteWarning, clickOption, playVideo, playSectionVideos, isBuffering, restartStalledPlayback, progressMoved, findVideo, applySpeed, skipCompletedVideos };})();');
+content = content.replace(/\}\)\(\);\s*$/, 'window.__test = { step, afterVideo, leaveMaterials, nextUnit, setMode: mode => {state={mode}}, incompleteWarning, clickOption, playVideo, playSectionVideos, isBuffering, restartStalledPlayback, progressMoved, findVideo, applySpeed, skipCompletedVideos };})();');
 const win = {};
 let playAttempts = 0;
 const video = {
@@ -203,7 +234,7 @@ await send({type:'runError',reason:limited.error},{tab:{id:91,url}});
 assert.equal(notices.length,beforeError+1,'同一停止错误不重复通知');
 console.log('通过：可选份数上限、到限拒绝请求、停止通知与状态清理');
 
-runInNewContext(content, { window: win, document, chrome, console,
+runInNewContext(content, { window: win, document, chrome, console, URL, location: {href:url},
   setTimeout: (fn) => setTimeout(() => {
     if (activeVideo !== video) {
       simulatedTicks++;
@@ -318,3 +349,55 @@ await win.__test.clickOption({ letter: 'A', element }, 1, true);
 assert.equal(input.checked, true);
 assert.equal(clicks, 1);
 console.log('通过：Key 隐藏、答题限流、截断后一次重试、不确定题开关、章节语境、倍速、连续跳过、同节多视频、完成标记延迟、停滞续播、缓冲缺口、选项核验');
+
+// Same card index can be a PDF, a quiz or a video. The chapter URL can lag behind.
+let unit = 1, selected = 1, titles = ['课程视频', '参考资料'], required = false;
+const navigated = [];
+function renderUnit(chapter, index) {
+  unit = chapter;
+  selected = index;
+  frame.src = url + '&knowledgeid=' + unit + '&num=' + index;
+  cards.URL = frame.src;
+  cards.readyState = 'complete';
+}
+renderUnit(1,1);
+frame.getAttribute = () => frame.src;
+cards.querySelector = () => null;
+cards.querySelectorAll = () => required ? [{ closest: () => null, getAttribute: () => '任务点' }] : [];
+document.querySelectorAll = selector => {
+  if (selector.startsWith('iframe')) return [frame];
+  if (selector.startsWith('li[id')) return titles.map((title,i) => visibleElement({
+    title, id: 'dct'+(i+1), classList:{contains: c=>c==='active' && selected===i},
+    click() { navigated.push(title); renderUnit(unit,i); }
+  }));
+  if (selector.startsWith('#coursetree')) return [1,2,3,4].map(n => ({
+    parentElement:{ id:'cur'+n, classList:{ contains:()=>unit===n } },
+    scrollIntoView(){}, click(){
+      navigated.push(n);
+      if (n === 4) titles = ['章节测验'];
+      renderUnit(n,0);
+    }
+  }));
+  return [];
+};
+win.__test.setMode('course');
+assert.equal(win.__test.step(),'资料');
+required = true;
+await assert.rejects(win.__test.leaveMaterials(), /未完成任务点/);
+required = false;
+await win.__test.leaveMaterials();
+assert.equal(win.__test.step(),'视频');
+await win.__test.afterVideo();
+await win.__test.afterVideo();
+titles.push('章节测验');
+await win.__test.afterVideo();
+assert.equal(selected,2);
+assert.equal(win.__test.step(),'章节测验');
+await win.__test.nextUnit();
+assert.equal(win.__test.step(),'章节测验');
+assert.deepEqual(navigated, ['课程视频',2,3,'章节测验',4]);
+titles = ['视频','章节测验'];
+assert.equal(win.__test.step(),'视频');
+await win.__test.afterVideo();
+assert.equal(win.__test.step(),'章节测验');
+console.log('通过：资料页起步、任务点保护、连续同类小节、第三页签测验、独立测验和旧双页签');

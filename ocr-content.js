@@ -146,6 +146,37 @@
       const chars = texts.filter(text => [...text].length === 1);
       return chars.length >= 2 && chars.every(char => char === chars[0]) ? chars[0] : '';
     };
+    // Compare repeated glyphs only within the same document and font.
+    const glyphs = new WeakMap();
+    let conflicts = 0;
+    const checkRepeated = async (row, text) => {
+      let seen = glyphs.get(doc);
+      if (!seen) glyphs.set(doc, seen = new Map());
+      const original = [...row.text], recognized = [...text];
+      for (const [i, char] of original.entries()) {
+        if (row.preserved.has(char) || !/\p{Script=Han}/u.test(char)) continue;
+        const key = row.family + '\n' + char;
+        let record = seen.get(key);
+        if (!record) {
+          record = { value: recognized[i], verified: false, positions: [] };
+          seen.set(key, record);
+        }
+        record.positions.push({ recognized, i });
+        if (record.value === recognized[i]) continue;
+        if (!record.verified) {
+          const single = await retryRow({ ...row, text: char, x: 0, endX: FONT_SIZE });
+          if (!single || (single !== record.value && single !== recognized[i]))
+            throw Error('OCR 同字结果冲突，请核对' + row.location);
+          record.value = single;
+          record.verified = true;
+          conflicts++;
+          for (const item of record.positions) item.recognized[item.i] = single;
+        }
+        recognized[i] = record.value;
+      }
+      return recognized;
+    };
+    const segments = new Map();
     const flush = async () => {
       if (!rows.length) return;
       if (cancelled()) throw Error('已停止 OCR');
@@ -168,7 +199,8 @@
         let text = readPositionedLine(words, row, FONT_SIZE, LINE, ctx);
         if (!text) text = await retryRow(row);
         if (!text) throw Error(`OCR 重试后仍未识别${row.location}，已停止本次处理。请核对原题`);
-        replacements.set(row.key, (replacements.get(row.key) || '') + text);
+        if (!segments.has(row.key)) segments.set(row.key, []);
+        segments.get(row.key).push(await checkRepeated(row, text));
       }
       pages.push({ rows: rows.length, width: WIDTH, height: canvas.height });
       rows = [];
@@ -209,13 +241,14 @@
       rows.push(...wrapped.map(text => ({ key: field.key, location: field.location, text, font, family, preserved })));
     }
     await flush();
+    for (const [key, lines] of segments) replacements.set(key, lines.map(chars => chars.join('')).join(''));
     if (fields.some(field => !field.element.isConnected)) throw Error('OCR 期间题目已变化，请重新预览');
     const result = payload.map((q, i) => ({ ...q, question: replacements.get(`q${i}`) || q.question,
       options: q.options.map((o, j) => ({ ...o, text: replacements.get(`o${i}_${j}`) || o.text })) }));
     if (result.some(q => !q.question || q.question.length > 500 || q.options.some(o => !o.text || o.text.length > 500))) throw Error('OCR 文字长度异常');
     return { payload: result,
       changes: fields.map(f => ({ key: f.key, original: clean(f.text), recognized: replacements.get(f.key) })),
-      diagnostics: { fields: fields.length - preservedFields, preservedFields, pages: pages.length, retries, renderMs: Math.round(renderMs), ocrMs,
+      diagnostics: { fields: fields.length - preservedFields, preservedFields, pages: pages.length, retries, conflicts, renderMs: Math.round(renderMs), ocrMs,
         totalMs: Math.round(performance.now() - started), hidden: document.hidden } };
   }
   globalThis.__chaoxingLocalOCR = { prepare, supportsLineRetry: true };

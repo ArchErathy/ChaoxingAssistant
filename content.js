@@ -44,20 +44,66 @@
   function activeCardsFrame() {
     return [...document.querySelectorAll('iframe[src*="/knowledge/cards"]')].find(visible) || null;
   }
+  function tabKind(label) {
+    const name = clean(label).replace(/^\d+[\s.、:：-]*/, '').replace(/\s+/g, '');
+    if (/^(参考资料|参考材料|拓展资料|补充资料|学习资料)$/.test(name)) return '资料';
+    if (/测验|测试|自测|练习/.test(name)) return '章节测验';
+    if (/视频|微课|课程讲解/.test(name)) return '视频';
+    return '';
+  }
+  function courseTabs() {
+    return [...document.querySelectorAll('li[id^="dct"], .prev_ul [id^="dct"]')]
+      .filter(el => /^dct\d+$/.test(el.id) && visible(el))
+      .map(el => ({ el, label: clean(el.title || el.innerText), index: Number(el.id.slice(3)) - 1 }));
+  }
   function step() {
     const frame = activeCardsFrame();
-    if (frame) {
-      const num = new URL(frame.getAttribute('src'), location.href).searchParams.get('num');
-      if (num === '0') return '视频';
-      if (num === '1') return '章节测验';
-    }
+    const src = frame && new URL(frame.getAttribute('src'), location.href);
+    const num = src?.searchParams.get('num');
+    const tabs = courseTabs();
+    const selected = tabs.find(t => t.el.classList.contains('active'));
+    const numbered = tabs.find(t => num != null && t.index === Number(num));
+    if (selected && numbered && selected !== numbered) return ''; // 页签与内容还在切换
+    const tab = selected || numbered || (tabs.length === 1 && tabs[0]);
     const title = document.querySelector('.prev_title');
-    const value = clean(title?.title || title?.textContent);
-    return value === '视频' || value === '章节测验' ? value : '';
+    const kind = tabKind(tab?.label) || tabKind(title?.title || title?.textContent);
+    if (kind === '资料') return kind;
+    const doc = frame?.contentDocument;
+    if (doc?.querySelector('.videoContainer, iframe[src*="/modules/video/"]')) return '视频';
+    if (doc?.querySelector('.workContainer, iframe[src*="/modules/work/"]')) return '章节测验';
+    if (kind) return kind;
+    if (tabs.length <= 1 && tabKind(currentUnitTitle()) === '章节测验') return '章节测验';
+    if (tab?.label && !/^\d+$/.test(tab.label)) return '其他';
+    return num === '0' ? '视频' : num === '1' ? '章节测验' : '';
+  }
+  function pendingNotice() {
+    const tip = document.querySelector('#jobFinishTipFocus');
+    if (visible(tip) && /任务点?.{0,8}(未完成|没完成|尚未)|未完成.{0,5}任务/.test(clean(tip.parentElement?.innerText))) {
+      throw Error('平台提示当前章节仍有任务点未完成，已停止换节');
+    }
+  }
+  function cardsReady(frame) {
+    const doc = frame?.contentDocument;
+    if (!doc || doc.readyState === 'loading' || doc.URL === 'about:blank') return false;
+    const actual = new URL(doc.URL).searchParams;
+    const expected = new URL(frame.src, location.href).searchParams;
+    return ['knowledgeid','num'].every(k => !expected.has(k) || expected.get(k) === actual.get(k));
+  }
+  async function openTab(kind) {
+    const tab = courseTabs().find(t => tabKind(t.label) === kind);
+    if (!tab) return false;
+    const unit = currentUnitKey();
+    tab.el.click();
+    for (let i = 0; i < 120 && !stopped; i++) {
+      await sleep(500);
+      pendingNotice();
+      if (unit === currentUnitKey() && step() === kind && cardsReady(activeCardsFrame())) return true;
+    }
+    throw Error('未能打开本节的' + kind + '页签');
   }
   async function waitForPage() {
     for (let i = 0; i < 120 && !stopped; i++) {
-      if (document.querySelector('#coursetree > ul > li') && step()) return;
+      if (document.querySelector('#coursetree > ul > li') && step() && cardsReady(activeCardsFrame())) return;
       await sleep(500);
     }
     throw Error('课程目录或学习步骤加载超时');
@@ -338,6 +384,7 @@
   }
   async function nextStep() {
     const prior = step();
+    const unit = currentUnitKey();
     const button = docs().map((doc) => {
       const known = doc.querySelector('#prevNextFocusNext, #right1, .nextChapter');
       return visible(known) ? known : findButton(doc, '下一节');
@@ -347,22 +394,20 @@
     button.click();
     for (let i = 0; i < 240 && !stopped; i++) {
       await sleep(500);
-      const tip = document.querySelector('#jobFinishTipFocus');
-      if (visible(tip) && /当前章节还有任务点未完成/.test(clean(tip.parentElement?.innerText))) {
-        throw Error('平台提示当前章节仍有任务点未完成，已停止换节');
-      }
-      if (step() !== prior && step()) return;
+      pendingNotice();
+      if ((step() !== prior || currentUnitKey() !== unit) && step() && cardsReady(activeCardsFrame())) return;
     }
     throw Error('点击“下一节”后页面未切换');
   }
+  const endOfCatalog = new Error('课程目录已到末尾');
   async function nextUnit() {
-    const chapter = new URL(location.href).searchParams.get('chapterId');
+    const chapter = currentUnitKey();
     const entries = [...document.querySelectorAll('#coursetree .posCatalog_name[onclick]')];
     const active = entries.findIndex((el) => el.parentElement?.classList.contains('posCatalog_active'));
     const current = active >= 0 ? active : entries.findIndex((el) => el.parentElement?.id === `cur${chapter}`);
     if (current < 0) throw Error('无法在课程目录中定位当前小节');
     const next = entries[current + 1];
-    if (!next) throw Error('课程目录已到末尾');
+    if (!next) throw endOfCatalog;
     const target = next.parentElement?.id?.replace(/^cur/, '');
     if (!/^\d+$/.test(target || '')) throw Error('下一小节标识异常');
     next.scrollIntoView({ block: 'center' });
@@ -370,32 +415,36 @@
     for (let i = 0; i < 120 && !stopped; i++) {
       const frame = activeCardsFrame();
       const frameChapter = frame?.getAttribute('src')?.match(/[?&]knowledgeid=(\d+)/)?.[1];
-      if (frameChapter === target && step()) {
-        const videoTab = document.querySelector('#dct1');
-        if (!visible(videoTab)) throw Error('下一小节没有可用的视频页签');
-        if (step() !== '视频') videoTab.click();
-        for (let n = 0; n < 120 && !stopped; n++) {
-          if (step() === '视频') {
-            await sleep(500);
-            if (activeCardsFrame()?.getAttribute('src')?.match(/[?&]knowledgeid=(\d+)/)?.[1] === target) return;
-          }
-          await sleep(500);
-        }
-        throw Error('下一小节的视频页签未打开');
+      pendingNotice();
+      if (frameChapter === target && step() && cardsReady(frame)) {
+        if (step() !== '视频' && step() !== '资料' && state.mode !== 'quiz') await openTab('视频');
+        return;
       }
       await sleep(500);
     }
     throw Error('课程目录切换后未加载下一小节');
   }
-  async function switchToQuiz() {
-    const tab = document.querySelector('#dct2');
-    if (!visible(tab)) return false;
-    tab.click();
-    for (let i = 0; i < 120 && !stopped; i++) {
-      if (step() === '章节测验') return true;
-      await sleep(500);
+  async function afterVideo() {
+    if (await openTab('章节测验')) return;
+    if (courseTabs().some(t => tabKind(t.label) === '资料')) {
+      await report('本节没有测验，略过参考资料，进入下一小节');
+      await nextUnit();
+    } else await nextStep();
+  }
+  async function leaveMaterials() {
+    if (state.mode === 'quiz') {
+      if (!await openTab('章节测验')) throw Error('本节只有参考资料或视频，请打开目录中的章节测验');
+      return;
     }
-    throw Error('视频已结束，但章节测验页签未打开');
+    const frame = activeCardsFrame();
+    if (!cardsReady(frame)) throw Error('资料页尚未加载完成，请稍后再试');
+    const jobs = [...frame.contentDocument.querySelectorAll('#pageDiv .ans-job-icon')];
+    if (jobs.some(icon => !icon.closest('.ans-job-finished') && icon.getAttribute('aria-label') !== '任务点已完成'))
+      throw Error('这份资料带有未完成任务点，请先手动查看');
+    await report('已识别参考资料，检查本节视频和测验');
+    if (await openTab('视频')) return;
+    if (state.mode === 'course' && await openTab('章节测验')) return;
+    await nextUnit();
   }
   function videoTasks() {
     try {
@@ -457,7 +506,7 @@
     return id || new URL(location.href).searchParams.get('chapterId') || '';
   }
   function currentUnitTitle() {
-    const chapter = new URL(location.href).searchParams.get('chapterId');
+    const chapter = currentUnitKey();
     const entry = /^\d+$/.test(chapter || '') &&
       document.querySelector(`#cur${chapter} .posCatalog_name`);
     return clean(entry?.innerText || entry?.textContent).slice(0, 120);
@@ -815,7 +864,9 @@
       await waitForPage();
       for (let transitions = 0; transitions < 200 && !stopped; transitions++) {
         const current = step();
-        if (current === '章节测验') {
+        if (current === '资料') {
+          await leaveMaterials();
+        } else if (current === '章节测验') {
           if (state.mode === 'video') {
             await report('只刷视频模式：保留测验，进入下一小节');
             await nextUnit();
@@ -828,14 +879,14 @@
               let payload = questions.map((q, i) => ({ id: i + 1, type: q.kind, question: q.question,
                 ...(q.kind === '填空题' ? { blankCount: q.blanks.length } : {}),
                 options: q.options.map(({ letter, text }) => ({ letter, text })) }));
-              const chapter = new URL(location.href).searchParams.get('chapterId') || '';
+              const chapter = currentUnitKey();
               const signature = `${chapter}:${digest(JSON.stringify(payload))}`;
               if (state.useOcr) {
                 await report('正在识题：普通文字直接读取，替换字体按需 OCR');
                 const recognized = await globalThis.__chaoxingLocalOCR.prepare(questions, payload,
                   png => send('ocrRecognize', { png }), () => stopped);
                 payload = recognized.payload;
-                await report(recognized.diagnostics.fields ? `OCR 完成（${recognized.diagnostics.totalMs} ms），正在请求 DeepSeek` : '文字可直接读取，正在请求 DeepSeek');
+                await report(recognized.diagnostics.fields ? `OCR 完成（${recognized.diagnostics.totalMs} ms），正在请求模型` : '文字可直接读取，正在请求模型');
               }
               if (stopped) return;
               if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
@@ -850,7 +901,8 @@
             }
           } else await report('当前测验已完成');
           if (state.mode !== 'course') return;
-          await nextStep();
+          if (courseTabs().some(t => tabKind(t.label) === '资料')) await nextUnit();
+          else await nextStep();
         } else if (current === '视频') {
           if (state.mode === 'quiz') {
             await report('仅测验模式：请打开“章节测验”页签');
@@ -859,11 +911,11 @@
           if (state.mode === 'video') {
             const skipped = await skipCompletedVideos();
             if (stopped) break;
-            if (skipped) await report(`连续跳过 ${skipped} 节已完成视频，已到待观看视频`);
+            if (skipped) await report(`连续跳过 ${skipped} 节已完成视频，正在检查下一项`);
             if (step() !== '视频') continue;
           } else if (await completedVideoFlag()) {
             await report('当前视频任务点已完成，跳过重播');
-            if (!(await switchToQuiz())) await nextStep();
+            await afterVideo();
             continue;
           }
           const played = await playSectionVideos();
@@ -876,12 +928,13 @@
           }
           await report(played ? `本节 ${played} 个待看视频已结束，正在打开本节测验` :
             '当前视频任务点已完成，正在打开本节测验');
-          if (!(await switchToQuiz())) await nextStep();
-        } else throw Error('无法识别当前学习步骤');
+          await afterVideo();
+        } else throw Error('当前板块无法识别，请手动确认内容后继续');
       }
       if (!stopped) throw Error('已达到 200 次学习步骤切换上限');
     } catch (error) {
-      if (!stopped) await send('runError', { reason: error.message }).catch(() => report(`已停止：${error.message}`));
+      if (!stopped && error === endOfCatalog) await report('已到目录末尾，本次运行结束');
+      else if (!stopped) await send('runError', { reason: error.message }).catch(() => report(`已停止：${error.message}`));
     } finally {
       running = false;
       if (!stopped) await send('finish').catch(() => {});
