@@ -2,13 +2,14 @@
 
 **DeepSeek 等多模型答题 · 本地 OCR 识题 · 视频连播 · 章节测验 · 作业与考试辅助**
 
-面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.8.0-beta.3**，采用 [MIT 许可证](LICENSE)。
+面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.8.0-beta.4**，采用 [MIT 许可证](LICENSE)。
 
 ### AI 异常辅助恢复测试版
 
 **[DeepSeek 视觉诊断教程与排错](docs/visual-diagnosis.md)** · [反馈问题](https://github.com/ArchErathy/ChaoxingAssistant/issues/new?template=visual-diagnosis.md)
 
 - **自动接管**　先在视频页选择「只播放视频」，勾选「AI 异常辅助恢复」，填写 DeepSeek Flash Key 后点「开始」。遇到支持的异常时，先暂停当前步骤，在最终停机前诊断并尝试恢复。核对视频进度或目标小节后自动继续。用户点停止后不会重启。
+- **从断点继续**　异常停止后，在原标签页手动处理问题，回到原小节和板块，打开「课程模式」点「从断点继续」。展开「异常记录」查看最近 20 条事件。关闭标签页后清除。
 - **免费演练**　下载解压后双击 `rehearse.html`，选场景，点「开始演练」。无需 Key 或 OCR。
 - **只看诊断结果**　先停止任务，在视频页打开「课程模式」→「只播放视频」→ 勾选「AI 异常辅助恢复」→ 选 DeepSeek Flash 并填入 Key → 点「截图诊断一次」。保持面板打开。课程可见区截图会发给 DeepSeek 并计费，不执行网页操作。
 

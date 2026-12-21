@@ -1,5 +1,9 @@
 # 版本验证说明
 
+## 0.8.0-beta.4 异常记录和断点
+
+安装 Playwright 和对应浏览器后运行 `node tests/checkpoint.cjs msedge` 和 `node tests/checkpoint.cjs chrome`。脚本使用本地课程、模拟扩展接口和真实面板脚本，检查第二个视频报错、页面刷新、后台重启、课程与小节校验、重复点击、手动停止、通知记录、测验待核对和标签页清理。不需要密钥或真实账号。
+
 ## 0.8.0-beta.3 异常接管与返回课程
 
 运行 `node verify.mjs` 和 `node verify-recovery.mjs`。具备 Playwright、Chrome 和 Edge 的开发环境还可运行 `node tests/course-recovery.cjs chrome` 和 `node tests/course-recovery.cjs msedge`。测试使用本地模拟课程、媒体状态和模型响应，不连接真实课程或计费 API。

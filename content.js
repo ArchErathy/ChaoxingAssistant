@@ -11,15 +11,33 @@
   let stopped = false;
   let state = null;
   let wakePlayback = null;
+  let videoNumber = 0;
+  let resumeVideo = 0;
+  function spot() {
+    try {
+      const section = currentUnitTitle().match(/^\d{1,4}(?:\.\d{1,4}){0,4}/)?.[0] || '';
+      return {unit:currentUnitKey(), section, kind:step(), video:videoNumber};
+    } catch { return null; }
+  }
+  function checkResume(cp) {
+    const here = spot();
+    if (!here?.unit || here.unit !== cp.unit) throw Error('请回到断点所在的小节再继续');
+    if (!cardsReady(activeCardsFrame()) || !here.kind) throw Error('请等待当前板块加载完成');
+    if (cp.kind !== '待识别' && here.kind !== cp.kind) throw Error('请先切回原板块（'+cp.kind+'）');
+    pendingNotice();
+    if (cp.review && (here.kind !== '章节测验' || !quizCompleted()))
+      throw Error('本节已请求过答案，请手动核对并完成测验，看到成绩页后再继续');
+    if (cp.video > 1 && videoTasks().length < cp.video) throw Error('原视频列表尚未加载完整，请核对后再试');
+  }
 
   async function send(type, data = {}) {
-    const response = await chrome.runtime.sendMessage({ type, ...data });
+    const response = await chrome.runtime.sendMessage({ type, cycle:state?.cycle, ...data });
     if (!response?.ok) throw Error(response?.error || '扩展通信失败');
     return response.value;
   }
   async function report(message) {
     console.log('[学习通助手]', message);
-    await send('report', { status: message }).catch(() => {});
+    await send('report', { status: message, point:spot() }).catch(() => {});
   }
   function docs() {
     const documents = new Set([document]);
@@ -925,9 +943,12 @@
         });
         continue;
       }
-      const next = tasks.findIndex((task, index) =>
-        !taskCompleted(task) && !played.has(index));
+      const preferred = resumeVideo - 1;
+      resumeVideo = 0;
+      const next = tasks[preferred] && !taskCompleted(tasks[preferred]) ? preferred :
+        tasks.findIndex((task, index) => !taskCompleted(task) && !played.has(index));
       if (next < 0) return played.size;
+      videoNumber = next + 1;
       await report(`本节视频 ${next + 1}/${tasks.length}：准备播放`);
       await play(next);
       if (stopped) return played.size;
@@ -973,12 +994,21 @@
     if (running) return;
     running = true;
     stopped = false;
+    let review = false;
+    videoNumber = resumeVideo = state.checkpoint?.video || 0;
     try {
-      await report('页面脚本已启动，正在识别课程');
+      await report(state.checkpoint ? '正在核对断点' : '页面脚本已启动，正在识别课程');
       try { await waitForPage(); } catch (error) { await tryRecovery(error); }
+      if (state.checkpoint && !stopped) {
+        checkResume(state.checkpoint);
+        await report('断点已核对，继续当前小节');
+      }
       for (let transitions = 0; transitions < 200 && !stopped; transitions++) {
         try {
           const current = step();
+          if (transitions > 0) videoNumber = resumeVideo = 0;
+          await report('正在检查' + (current || '当前板块'));
+          if (stopped) return;
           if (current === '资料') {
             await leaveMaterials();
           } else if (current === '章节测验') {
@@ -988,9 +1018,15 @@
               continue;
             }
             if (!quizCompleted()) {
+              if (state.requestedUnits?.includes(currentUnitKey())) throw Error('本节已请求过答案，请手动核对测验完成状态');
               await report('正在识别章节测验');
               const questions = await waitForQuestions();
               if (questions) {
+                if (state.checkpoint?.unit === currentUnitKey() && questions.some(q =>
+                  q.options.some(option => selected(option) === true) || q.blanks?.some(blankValue) ||
+                  (q.textField && ChaoxingTextAnswer.value(q.textField)))) {
+                  throw Error('检测到已有填写内容，请手动核对本节，完成后从成绩页继续');
+                }
                 let payload = questions.map((q, i) => ({ id: i + 1, type: q.kind, question: q.question,
                   ...(q.kind === '填空题' ? { blankCount: q.blanks.length } : {}),
                   options: q.options.map(({ letter, text }) => ({ letter, text })) }));
@@ -1005,10 +1041,12 @@
                 if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
                 const result = await send('answer', { questions: payload, images: recognized.images, signature,
                   chapterTitle: currentUnitTitle() });
+                if (stopped || currentUnitKey() !== chapter) throw Error('课程已切换或任务已停止');
                 await applyAnswers(questions, result.answers);
                 const uncertain = result.uncertainIds?.length ? `；第 ${result.uncertainIds.join('、')} 题识别不确定` : '';
                 await report(`已填写 ${questions.length} 道答案${uncertain}${result.autoSubmit ? '，准备提交' : '，请人工核对后提交'}`);
-                if (!result.autoSubmit) return;
+                if (!result.autoSubmit) { review = true; return; }
+                if (stopped || currentUnitKey() !== chapter) throw Error('课程已切换或任务已停止');
                 await submitQuiz(questions);
                 await report('章节测验已完成');
               }
@@ -1048,10 +1086,12 @@
       if (!stopped) throw Error('已达到 200 次学习步骤切换上限');
     } catch (error) {
       if (!stopped && error === endOfCatalog) await report('已到目录末尾，本次运行结束');
-      else if (!stopped) await send('runError', { reason: error.message }).catch(() => report(`已停止：${error.message}`));
+      else if (!stopped) {
+        await send('runError', { reason: error.message, point:spot() }).catch(() => report(`已停止：${error.message}`));
+      }
     } finally {
+      if (!stopped) await send('finish', { review }).catch(() => {});
       running = false;
-      if (!stopped) await send('finish').catch(() => {});
     }
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -1060,6 +1100,14 @@
         if (running || step() === '章节测验') throw Error('请先停止任务并切回视频页');
         sendResponse(globalThis.courseRecovery.previewFrame());
       } catch (error) { sendResponse({ error: error.message }); }
+      return;
+    }
+    if (message.type === 'checkResume') {
+      try {
+        if (running || previewingOcr) throw Error('上一轮仍在退出，请稍后重试');
+        checkResume(message.checkpoint);
+        sendResponse({ok:true});
+      } catch (error) { sendResponse({ok:false,error:error.message}); }
       return;
     }
     if (message.type === 'courseReady') {
@@ -1088,7 +1136,11 @@
         sendResponse({ ok: false, error: '上一轮仍在退出，请稍后重试' });
         return;
       }
-      state = { mode: message.mode, recovery:message.recovery === true, runId:message.runId, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false, vision: message.vision === true };
+      if (message.checkpoint) {
+        try { checkResume(message.checkpoint); }
+        catch (error) { sendResponse({ok:false,error:error.message}); return; }
+      }
+      state = { mode: message.mode, cycle:message.cycle, checkpoint:message.checkpoint, requestedUnits:message.requestedUnits, recovery:message.recovery === true, runId:message.runId, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false, vision: message.vision === true };
       stopped = false;
       run();
       sendResponse({ ok: true });
@@ -1107,6 +1159,6 @@
     }
   });
   send('status').then((value) => {
-    if (value.enabled) { state = value; run(); }
+    if (value.enabled && !state && !running && !stopped) { state = value; run(); }
   }).catch(() => {});
 })();

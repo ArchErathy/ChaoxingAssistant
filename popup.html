@@ -2,9 +2,20 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="popup.css"><title>课程模式 · 学习通自动刷课与考试助手</title></head>
 <body>
-  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.8 β3</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
+  <header><h1><a class="back" href="home.html" aria-label="返回首页">‹</a> 课程模式 <small>0.8 β4</small></h1><button id="test-notification" class="secondary" type="button">测试通知</button></header>
   <p id="notification-result" class="hint" role="status"></p>
   <section class="status"><p id="status" role="status">正在检查当前标签页…</p><p id="progress" class="hint"></p><p id="homework-review" class="hint"></p></section>
+  <section id="checkpoint" hidden>
+    <strong id="point-title"></strong>
+    <p class="hint" id="point-hint"></p>
+    <button id="resume" type="button">从断点继续</button>
+    <p id="resume-error" role="alert"></p>
+  </section>
+  <details id="issues" hidden>
+    <summary id="issues-title">异常记录</summary>
+    <pre id="issues-list"></pre>
+    <div class="actions"><span class="hint">当前标签页 · 最近 20 条</span><button id="clear-issues" class="secondary" type="button">清空记录</button></div>
+  </details>
   <section id="course-update" hidden>
     <p class="hint">当前课程页需要刷新才能加载新版脚本。刷新前请先保留手动填写的内容。</p>
     <button id="reload-course" class="secondary" type="button">刷新课程页</button>
@@ -56,6 +67,7 @@
     <button class="secondary" type="button" id="rehearse">本地演练 · 不截图、不调用 AI</button>
   </section>
   <details id="course-instructions"><summary>使用说明</summary>
+    <p class="hint">停止后留在原标签页，处理异常并回到原小节和板块，再点「从断点继续」。刷新可保留断点，关闭标签页会清除。重新开始会重置本轮计数。</p>
     <p class="hint">章节测验支持选择、判断、填空和简答。简答保留已有草稿，填写后请核对要点。</p>
     <p class="hint">只播放视频默认无需 Key。启用 AI 异常恢复时需要 Flash Key。</p>
     <p class="hint">连续处理：视频完成后处理测验；识别到已完成任务会跳过。</p>

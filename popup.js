@@ -63,6 +63,34 @@ function confirmAutoSubmit(allowUncertainSubmit) {
   });
 }
 
+let savedPoint = null;
+function pointText(point) {
+  if (!point) return '课程页';
+  return [point.section || '小节 ' + point.unit, point.video ? '视频 ' + point.video : point.kind].join(' · ');
+}
+function showHistory(state, mode) {
+  const cp = !homeworkPage && !state.enabled && state.checkpoint;
+  savedPoint = cp ? { ...cp, mode:state.mode } : null;
+  $('checkpoint').hidden = !cp;
+  $('start').textContent = homeworkPage ? '开始填写' : cp ? '重新开始' : '开始';
+  if (cp) {
+    $('point-title').textContent = '断点 · ' + pointText(cp);
+    $('point-hint').textContent = mode + ' · ' + (cp.review ? '本节已请求过答案，请手动核对并在成绩页继续。' :
+      '请回到原板块。沿用本轮计数，按面板设置继续。');
+    $('resume').disabled = startBusy || previewBusy;
+  }
+  const entries = state.issues || [];
+  $('issues').hidden = homeworkPage || !entries.length;
+  $('issues-title').textContent = '异常记录（' + entries.length + '）';
+  $('clear-issues').disabled = !!state.enabled || startBusy || previewBusy;
+  const lines = entries.slice().reverse().map(row => new Date(row.at).toLocaleTimeString('zh-CN',{hour12:false}) +
+    '  ' + pointText(row.point) + ' · ' + row.label).join('\n');
+  if ($('issues-list').textContent !== lines) $('issues-list').textContent = lines;
+}
+$('clear-issues').onclick = async () => {
+  try { await message('clearIssues'); await refresh(); }
+  catch (error) { $('error').textContent = error.message; }
+};
 async function refresh(syncControls = false) {
   if (tabId === null) return;
   try {
@@ -74,6 +102,7 @@ async function refresh(syncControls = false) {
     $('status').textContent = state.enabled
       ? (homeworkPage || state.mode === 'video' ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
       : (state.status || '未启动').replace(/^已停止(?=：)/, '上次运行已停止');
+    showHistory(state,mode);
     $('recovery-history').hidden = !state.recoveryLog?.length;
     $('recovery-log').textContent = (state.recoveryLog || []).join('\n');
     if (state.notificationError) $('notification-result').textContent = state.notificationError;
@@ -91,6 +120,14 @@ async function refresh(syncControls = false) {
     modelPanel.syncRun(state);
     if (state.enabled || wasRunning) $('recovery').checked = !!(state.enabled && state.recovery);
     activeRecoveryRun = state.enabled && state.recovery ? state.runId : null;
+    if (savedPoint && (syncControls || wasRunning)) {
+      $('mode').value = state.mode;
+      $('speed').value = String(state.speed || 1);
+      $('mute').checked = state.mute !== false;
+      $('use-ocr').checked = state.useOcr !== false;
+      $('quiz-limit').value = String(state.quizLimit || 10);
+      $('submit').checked = $('uncertain').checked = false;
+    }
     wasRunning = !!state.enabled;
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
@@ -160,10 +197,18 @@ $('diagnose-once').addEventListener('click', async () => {
   } catch (error) { output.textContent = error.message; }
   finally { diagnosisNonce = null; previewBusy = false; await refresh(); }
 });
-$('start').addEventListener('click', async () => {
+$('start').addEventListener('click', () => launch(null));
+$('resume').addEventListener('click', () => { if (savedPoint) launch(savedPoint); });
+async function launch(point) {
   if (tabId === null || startBusy || previewBusy) return;
   $('error').textContent = '';
+  $('resume-error').textContent = '';
+  if (point && $('mode').value !== point.mode) {
+    $('resume-error').textContent = '请切回断点原来的运行模式，或点「重新开始」。';
+    return;
+  }
   startBusy = true;
+  $('resume').disabled = true;
   $('mode').disabled = true;
   $('start').disabled = true;
   updateReviewControls(false);
@@ -190,7 +235,7 @@ $('start').addEventListener('click', async () => {
     const searchMode = homeworkPage ? $('homework-search-mode').value : 'off';
     if (settings) await modelPanel.save(settings);
     if (homeworkPage) await loadHomeworkScript();
-    const started = await message('start', { recovery, apiKey: settings?.key || '', engine: settings?.engine, vision, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
+    const started = await message('start', { resumeId:point?.id, recovery, apiKey: settings?.key || '', engine: settings?.engine, vision, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
       autoSubmit, allowUncertainSubmit });
     if (settings) {
       modelPanel.syncRun({ enabled: true, vision, engine: settings.engine, mode });
@@ -200,16 +245,16 @@ $('start').addEventListener('click', async () => {
     let reply;
     try { reply = await chrome.tabs.sendMessage(tabId, homeworkPage
       ? { type: 'homeworkStart', limit: homeworkLimit, useOcr, vision }
-      : { type: 'start', recovery, runId:started?.runId, mode, speed, mute, useOcr, vision }); }
+      : { type: 'start', recovery, cycle:started?.cycle, checkpoint:started?.checkpoint, requestedUnits:started?.requestedUnits, runId:started?.runId, mode, speed, mute, useOcr, vision }); }
     catch { await message('stop'); throw Error('页面未加载新版脚本，已取消启动。请刷新页面后重试。'); }
     if (reply?.ok !== true) {
       await message('stop');
       throw Error(reply?.error || '页面脚本未能启动');
     }
     await refresh(true);
-  } catch (error) { $('error').textContent = error.message; }
+  } catch (error) { $(point ? 'resume-error' : 'error').textContent = error.message; }
   finally { startBusy = false; await refresh(); }
-});
+}
 $('reload-course').addEventListener('click', async () => {
   $('error').textContent = '';
   try {
