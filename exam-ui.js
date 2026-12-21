@@ -5,11 +5,11 @@ let starting=false;
 const $=id=>document.getElementById(id);let tabId=null,examKey=null,lastReport=null;
 const send=async(type,data={})=>{const r=await chrome.runtime.sendMessage({type,tabId,...data});if(!r?.ok)throw Error(r?.error||'扩展通信失败');return r.value;};
 async function connect(){await chrome.scripting.executeScript({target:{tabId},files:['text-answer.js','ocr-content.js','exam-dom.js','exam-mark.js','exam-content.js']});const r=await chrome.tabs.sendMessage(tabId,{type:'examContext'});if(!r?.ok)throw Error(r?.error||'无法识别考试');examKey=r.value;}
-async function state(){if(!tabId)return;const s=await send('status');$('status').textContent=s.status||'未开始';$('start').disabled=starting||!!s.enabled;$('stop').disabled=!s.enabled;$('preview').disabled=!!s.enabled;modelPanel.lock(starting||!!s.enabled);renderSources(s.searchHistory||[]);$('notification-error').textContent=s.notificationError||'';if(examKey){lastReport=await send('examGetReport',{examKey});$('report').textContent=reportText(lastReport);$('download').disabled=!lastReport;renderSummary();}}
+async function state(){if(!tabId)return;const s=await send('status');$('status').textContent=s.status||'未开始';$('start').disabled=starting||!!s.enabled;$('stop').disabled=!s.enabled;$('preview').disabled=!!s.enabled;modelPanel.lock(starting||!!s.enabled);modelPanel.syncRun(s);renderSources(s.searchHistory||[]);$('notification-error').textContent=s.notificationError||'';if(examKey){lastReport=await send('examGetReport',{examKey});$('report').textContent=reportText(lastReport);$('download').disabled=!lastReport;renderSummary();}}
 async function init(){
+ await modelPanel.init();
  const [t]=await chrome.tabs.query({active:true,currentWindow:true});tabId=t?.id;lastReport=await send('examGetReport');$('report').textContent=reportText(lastReport);$('download').disabled=!lastReport;renderSummary();
  if(!/^https?:\/\/([a-z0-9-]+\.)*chaoxing\.com\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/i.test(t?.url||''))throw Error('当前不是整卷预览；下方仍可查看、导出最近报告。开始答题需返回考试整卷预览。');tabId=t.id;
- await modelPanel.init();
  await connect();await state();setInterval(()=>state().catch(e=>$('error').textContent=e.message),1500);
 }
 $('preview').onclick=async()=>{try{$('error').textContent='';await connect();const r=await chrome.tabs.sendMessage(tabId,{type:'examPreview'});if(!r?.ok)throw Error(r?.error||'识题失败');$('result').hidden=false;$('result').textContent=`共 ${r.value.count} 题；已有答案 ${r.value.answered} 题\n`+r.value.questions.slice(0,3).map(q=>q.question+'\n'+q.options.map(o=>o.letter+'. '+o.text).join('\n')).join('\n\n');}catch(e){$('error').textContent=e.message;}};
@@ -24,12 +24,13 @@ $('start').onclick=async()=>{
     await modelPanel.authorize(settings);
     await connect();
     await modelPanel.save(settings);
-    await send('start',{examKey,apiKey:settings.key,engine:settings.engine,searchMode:$('search-mode').value,mode:'quiz',autoSubmit:false,useOcr:true,quizLimit:100});
+    await send('start',{examKey,apiKey:settings.key,engine:settings.engine,vision:settings.vision,searchMode:$('search-mode').value,mode:'quiz',autoSubmit:false,useOcr:true,quizLimit:100});
     try {
-      const r=await chrome.tabs.sendMessage(tabId,{type:'examStart',limit:Number($('limit').value)});
+      const r=await chrome.tabs.sendMessage(tabId,{type:'examStart',vision:settings.vision,limit:Number($('limit').value)});
       if(!r?.ok)throw Error(r?.error||'页面未启动');
     } catch(e){await send('stop');throw e;}
-    $('key').value='';
+    modelPanel.syncRun({enabled:true,engine:settings.engine,vision:settings.vision});
+    $('model-settings').open=false;
   } catch(e){$('error').textContent=e.message;}
   finally {starting=false;await state().catch(e=>$('error').textContent=e.message);}
 };

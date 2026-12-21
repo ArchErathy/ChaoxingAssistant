@@ -114,7 +114,7 @@
     }
     return { png: canvas.toDataURL('image/png').split(',')[1], positions, size, lineHeight };
   }
-  async function prepare(questions, payload, recognize, cancelled = () => false) {
+  async function prepare(questions, payload, recognize, cancelled = () => false, fallback = null) {
     const started = performance.now();
     const fields = collectFields(questions, payload);
     if (!fields.length) return { payload, diagnostics: { fields: 0, preservedFields: 0, pages: 0, retries: 0, renderMs: 0, ocrMs: 0, totalMs: 0, hidden: document.hidden }, changes: [] };
@@ -126,9 +126,17 @@
     let rows = [], ocrMs = 0, renderMs = 0, retries = 0;
     let doc, canvas, ctx, unchanged;
     let preservedFields = 0;
+    let offline = false;
     const recognizeImage = async png => {
       if (cancelled()) throw Error('已停止 OCR');
-      const reply = await recognize(png);
+      if (offline) return [];
+      let reply;
+      try { reply = await recognize(png); }
+      catch (error) {
+        if (!fallback || cancelled()) throw error;
+        offline = true;
+        return [];
+      }
       if (cancelled()) throw Error('已停止 OCR');
       validateWords(reply.words);
       ocrMs += Number(reply.elapsedMs || 0);
@@ -197,7 +205,12 @@
       const words = await recognizeImage(png);
       for (const row of rows) {
         let text = readPositionedLine(words, row, FONT_SIZE, LINE, ctx);
-        if (!text) text = await retryRow(row);
+        if (!text && !offline && (retries < MAX_RETRIES || !fallback)) text = await retryRow(row);
+        if (!text && fallback) {
+          if (!segments.has(row.key)) segments.set(row.key, []);
+          segments.get(row.key).push([fallback(row, canvas)]);
+          continue;
+        }
         if (!text) throw Error(`OCR 重试后仍未识别${row.location}，已停止本次处理。请核对原题`);
         if (!segments.has(row.key)) segments.set(row.key, []);
         segments.get(row.key).push(await checkRepeated(row, text));
@@ -238,7 +251,7 @@
       if (!wrapped.length || wrapped.length * LINE + 40 > MAX_HEIGHT) throw Error('单个题目字段过长，无法安全分块');
       if ((rows.length + wrapped.length) * LINE + 40 > MAX_HEIGHT) await flush();
       if (pages.length >= 20) throw Error('OCR 图片数量达到实验上限');
-      rows.push(...wrapped.map(text => ({ key: field.key, location: field.location, text, font, family, preserved })));
+      rows.push(...wrapped.map((text, index) => ({ line: index + 1, key: field.key, location: field.location, text, font, family, preserved })));
     }
     await flush();
     for (const [key, lines] of segments) replacements.set(key, lines.map(chars => chars.join('')).join(''));
@@ -251,5 +264,90 @@
       diagnostics: { fields: fields.length - preservedFields, preservedFields, pages: pages.length, retries, conflicts, renderMs: Math.round(renderMs), ocrMs,
         totalMs: Math.round(performance.now() - started), hidden: document.hidden } };
   }
-  globalThis.__chaoxingLocalOCR = { prepare, supportsLineRetry: true };
+  function pictures(element) {
+    if (!element) return [];
+    return [...(element.matches('img') ? [element] : element.querySelectorAll('img'))].filter(img => {
+      const style = img.ownerDocument.defaultView.getComputedStyle(img);
+      return img.isConnected && img.getClientRects().length && style.visibility === 'visible' &&
+        style.opacity !== '0' && !img.closest('[hidden],[aria-hidden=true],button,[contenteditable=true]');
+    });
+  }
+
+  async function raster(img, cancelled) {
+    const src = img.currentSrc || img.src;
+    if (!src) throw Error('图片未加载');
+    let timer;
+    const decode = asset => Promise.race([asset.decode(), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('图片加载超时')), 5000);
+    })]).finally(() => clearTimeout(timer));
+    function draw(asset) {
+      if (cancelled() || !img.isConnected || src !== (img.currentSrc || img.src)) throw Error('题图已变化');
+      if (!asset.naturalWidth || !asset.naturalHeight) throw Error('图片无法读取');
+      const scale = Math.min(1, 1600 / Math.max(asset.naturalWidth, asset.naturalHeight));
+      const surface = img.ownerDocument.createElement('canvas');
+      surface.width = Math.max(1, Math.round(asset.naturalWidth * scale));
+      surface.height = Math.max(1, Math.round(asset.naturalHeight * scale));
+      const brush = surface.getContext('2d');
+      brush.fillStyle = '#fff';
+      brush.fillRect(0, 0, surface.width, surface.height);
+      brush.drawImage(asset, 0, 0, surface.width, surface.height);
+      return surface.toDataURL('image/png');
+    }
+    await decode(img);
+    try { return draw(img); } catch (error) {
+      // Some public course images allow anonymous CORS but were embedded without crossorigin.
+      if (error.name !== 'SecurityError' || !/^https:\/\/([\w-]+\.)*chaoxing\.com\//i.test(src)) throw error;
+      const copy = new Image();
+      copy.crossOrigin = 'anonymous';
+      copy.referrerPolicy = 'no-referrer';
+      copy.src = src;
+      await decode(copy);
+      return draw(copy);
+    }
+  }
+
+  async function prepareBatch(questions, payload, recognize, cancelled, { useOcr = true, vision = false, preview = false } = {}) {
+    const images = [], pending = [];
+    let size = 0;
+    const add = image => {
+      if (images.length >= 12 || (size += image.data.length) > 8 * 1024 * 1024)
+        throw Error('本批局部图超过 12 张或 8 MiB，请分批处理或手动核对');
+      images.push(image);
+    };
+    for (const [i, q] of questions.entries()) {
+      for (const option of [null, ...q.options]) {
+        const root = option ? (option.textElement || option.element) : (q.imageRoot || q.titleElement);
+        for (const img of pictures(root)) {
+          const where = '第 ' + (q.number ?? i + 1) + ' 题' + (option ? '选项 ' + option.letter : '题干');
+          if (!preview && !vision) throw Error(where + '含图片，请启用 Flash 视觉识别或手动核对');
+          pending.push({ img, id: i + 1, letter: option?.letter, where });
+        }
+      }
+    }
+    const fallback = vision && !preview ? (row, canvas) => {
+      const [, index, option] = /^[qo](\d+)(?:_(\d+))?$/.exec(row.key);
+      const crop = canvas.ownerDocument.createElement('canvas');
+      const x = Math.max(0, Math.floor(row.x) - 3);
+      crop.width = Math.ceil(row.endX) - x + 3;
+      crop.height = LINE;
+      crop.getContext('2d').drawImage(canvas, x, row.y - 8, crop.width, LINE, 0, 0, crop.width, LINE);
+      add({ id: Number(index) + 1, letter: payload[index].options?.[option]?.letter,
+        line: row.line, data: crop.toDataURL('image/png') });
+      return '【见文字行图' + row.line + '】';
+    } : null;
+    const result = useOcr ? await prepare(questions, payload, recognize, cancelled, fallback)
+      : { payload, diagnostics: { fields: 0, totalMs: 0 } };
+    result.diagnostics.pictures = pending.length;
+    if (preview) return result;
+    for (const { img, id, letter, where } of pending) {
+      if (cancelled()) throw Error('已停止');
+      let data;
+      try { data = await raster(img, cancelled); }
+      catch { throw Error(where + '的图片未加载或不允许读取，请手动核对'); }
+      add({id, letter, data});
+    }
+    if (cancelled()) throw Error('已停止');
+    return { ...result, images };
+  }
+  globalThis.__chaoxingLocalOCR = { prepare, prepareBatch, pictures, supportsLineRetry: true };
 })();

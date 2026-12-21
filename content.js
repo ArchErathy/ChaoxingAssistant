@@ -124,7 +124,7 @@
       let marker = textNode.parentElement;
       if (!marker || clean(marker.textContent) !== symbol || !visible(marker)) continue;
       while (marker.parentElement !== card && marker.parentElement &&
-          clean(marker.parentElement.textContent) === symbol) marker = marker.parentElement;
+          clean(marker.parentElement.textContent) === symbol && !marker.parentElement.querySelector('img')) marker = marker.parentElement;
       markers.set(marker, symbol);
     }
 
@@ -137,8 +137,9 @@
         const rendered = clean(row.innerText);
         if (!rendered.startsWith(symbol)) continue;
         const answerText = rendered.slice(1).replace(/^[\s.、．]+/, '');
-        if (!answerText) continue;
-        if (!rows.has(symbol)) rows.set(symbol, { letter: symbol, text: answerText, element: row });
+        const hasImage = globalThis.__chaoxingLocalOCR?.pictures?.(row).length;
+        if (!answerText && !hasImage) continue;
+        if (!rows.has(symbol)) rows.set(symbol, { letter: symbol, text: answerText || '【选项配图】', element: row });
         break;
       }
     }
@@ -188,7 +189,7 @@
 
       for (const [card, { kind, heading }] of candidates) {
         const titleElement = card.querySelector('.Zy_TItle .font-cxsecret, .Zy_TItle .clearfix, .Zy_TItle') || heading;
-        const entry = { kind, card, doc: source, titleElement, options: [] };
+        const entry = { kind, card, doc: source, titleElement, imageRoot: card.querySelector('.Zy_TItle') || titleElement, options: [] };
         let titleText = titleElement.innerText;
         if (kind === '简答题') {
           entry.textField = globalThis.ChaoxingTextAnswer?.find(card);
@@ -214,6 +215,7 @@
           }
         }
         entry.question = clean(titleText).replace(/^\d+[\s.、．]*(?=[\[【])/, '').replace(kindPattern, '').trim();
+        if (!entry.question && globalThis.__chaoxingLocalOCR?.pictures?.(entry.imageRoot).length) entry.question = '【题干配图】';
         if (entry.question && entry.question.length <= 500) questions.push(entry);
       }
     }
@@ -881,16 +883,14 @@
                 options: q.options.map(({ letter, text }) => ({ letter, text })) }));
               const chapter = currentUnitKey();
               const signature = `${chapter}:${digest(JSON.stringify(payload))}`;
-              if (state.useOcr) {
-                await report('正在识题：普通文字直接读取，替换字体按需 OCR');
-                const recognized = await globalThis.__chaoxingLocalOCR.prepare(questions, payload,
-                  png => send('ocrRecognize', { png }), () => stopped);
-                payload = recognized.payload;
-                await report(recognized.diagnostics.fields ? `OCR 完成（${recognized.diagnostics.totalMs} ms），正在请求模型` : '文字可直接读取，正在请求模型');
-              }
+              await report('正在识题');
+              const recognized = await globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
+                png => send('ocrRecognize', { png }), () => stopped, state);
+              payload = recognized.payload;
+              await report(recognized.images.length ? `识题完成，附带 ${recognized.images.length} 张局部图` : '识题完成，正在请求模型');
               if (stopped) return;
               if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
-              const result = await send('answer', { questions: payload, signature,
+              const result = await send('answer', { questions: payload, images: recognized.images, signature,
                 chapterTitle: currentUnitTitle() });
               await applyAnswers(questions, result.answers);
               const uncertain = result.uncertainIds?.length ? `；第 ${result.uncertainIds.join('、')} 题识别不确定` : '';
@@ -942,7 +942,7 @@
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'courseReady') {
-      sendResponse({ ok: globalThis.__chaoxingLocalOCR?.supportsLineRetry === true });
+      sendResponse({ ok: typeof globalThis.__chaoxingLocalOCR?.prepareBatch === 'function' });
       return;
     }
     if (message.type === 'previewOcr') {
@@ -956,8 +956,8 @@
         const payload = questions.map((q, i) => ({ id: i + 1, type: q.kind, question: q.question,
           ...(q.kind === '填空题' ? { blankCount: q.blanks.length } : {}),
           options: q.options.map(({ letter, text }) => ({ letter, text })) }));
-        return globalThis.__chaoxingLocalOCR.prepare(questions, payload,
-          png => send('ocrRecognize', { png, preview: true }));
+        return globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
+          png => send('ocrRecognize', { png, preview: true }), () => false, { preview: true, useOcr: message.useOcr !== false });
       })().then(value => sendResponse({ ok: true, value }), error => sendResponse({ ok: false, error: error.message }))
         .finally(() => { previewingOcr = false; });
       return true;
@@ -967,7 +967,7 @@
         sendResponse({ ok: false, error: '上一轮仍在退出，请稍后重试' });
         return;
       }
-      state = { mode: message.mode, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false };
+      state = { mode: message.mode, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false, vision: message.vision === true };
       stopped = false;
       run();
       sendResponse({ ok: true });

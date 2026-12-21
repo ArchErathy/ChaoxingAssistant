@@ -30,11 +30,15 @@ function readType(heading, titleElement, card) {
 }
 
 function readStem(heading, number) {
- const candidates = Array.from(heading.querySelectorAll(':scope > div')).flatMap(element => {
+ let pictureBlock;
+ const candidates = Array.from(heading.querySelectorAll(':scope > div, :scope > p')).flatMap(element => {
   if (!element.getClientRects().length || element.ownerDocument.defaultView.getComputedStyle(element).visibility !== 'visible') return [];
   const question = clean(element.innerText);
+  if (!question && !pictureBlock && root.__chaoxingLocalOCR?.pictures?.(element).length) pictureBlock = element;
   return isQuestionText(question) ? [{ question, titleElement: element }] : [];
  });
+ // Separate picture paragraphs belong to the same heading. Keep rejecting ambiguous text.
+ if (!candidates.length && pictureBlock) return { question: '【题干配图】', titleElement: pictureBlock };
  if (candidates.length !== 1) {
   const reason = candidates.length ? '识别到多个题干区域' : '未识别到实际题干';
   throw Error(`第 ${number} 题${reason}。请核对整卷预览中的题目是否完整显示`);
@@ -50,22 +54,21 @@ function extract(doc=document){
   const id=card.getAttribute('data'),heading=card.querySelector('h3.mark_name');
   if(!id||ids.has(id)||!heading)throw Error(`第 ${index+1} 题结构未适配`);
   ids.add(id);
-  if(card.querySelector('.mark_name img,.answer_p img'))throw Error(`第 ${index+1} 题含图片，需人工处理`);
   const {question,titleElement}=readStem(heading,index+1);
   const type=readType(heading,titleElement,card);
   if(!type)throw Error(`第 ${index+1} 题题型未适配或无法确认单选和多选`);
   if(type==='简答题'){
    const textField=root.ChaoxingTextAnswer?.find(card);
    if(!textField)throw Error(`第 ${index+1} 题简答编辑器未就绪或结构未适配`);
-   return {id,number:index+1,type,question,options:[],card,titleElement,textField};
+   return {id,number:index+1,type,question,options:[],card,titleElement,imageRoot:heading,textField};
   }
   const options=[...card.querySelectorAll('.stem_answer .answerBg')].map(element=>{
    const label=element.querySelector('span[qid][data]'),textElement=element.querySelector('.answer_p');
    const letter = clean(label?.textContent).normalize('NFKC').replace(/[.、):]$/, '').toUpperCase();
-   return {letter,text:clean(textElement?.textContent),code:label?.getAttribute('data'),element,label,textElement};
+   return {letter,text:clean(textElement?.textContent) || (root.__chaoxingLocalOCR?.pictures?.(textElement).length ? '【选项配图】' : ''),code:label?.getAttribute('data'),element,label,textElement};
   });
   if(options.length<2||options.length>8||new Set(options.map(o=>o.letter)).size!==options.length||options.some(o=>!o.code||!o.text||!/^[A-H]$/.test(o.letter)))throw Error(`第 ${index+1} 题选项结构异常`);
-  return {id,number:index+1,type,question,options,card,titleElement};
+  return {id,number:index+1,type,question,options,card,titleElement,imageRoot:heading};
  });
 }
 function selected(o){return o.label.classList.contains('check_answer')||o.label.classList.contains('check_answer_dx');}

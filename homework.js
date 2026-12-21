@@ -27,7 +27,7 @@
       !/^(?:\d+[.、]?\s*)?\(\s*(?:单选题|多选题|判断题|填空题|简答题|简述题|问答题)\s*[,)]/.test(text);
   }
 
-  function readAssignment() {
+  function readAssignment(vision = false) {
     const form = document.querySelector('form#submitForm');
     const heading = document.querySelector('#fanyaMarking .detailsHead .mark_title');
     const countText = clean(heading?.parentElement.querySelector('.infoHead')?.innerText);
@@ -49,16 +49,19 @@
       const type = types.get(label.match(/^\(\s*([^,)]+?)\s*[,)]/)?.[1]);
       const stems = Array.from(title?.querySelectorAll(':scope > p, :scope > div') || []).filter(visible)
         .filter(element => clean(element.innerText));
-      const question = clean(stems.map(element => element.innerText).join(' '));
-      const titleElement = stems[0];
+      const question = clean(stems.map(element => element.innerText).join(' ')) ||
+        (globalThis.__chaoxingLocalOCR.pictures(title).length ? '【题干配图】' : '');
+      const titleElement = stems[0] || title;
       const reject = reason => unsupported.push({ number, reason });
       if (!type) return reject('题型暂未适配');
       if (!questionText(question)) return reject('题干缺失、过长或只有题型信息');
-      if (title.querySelector('img, math, svg, video, audio') ||
-          card.querySelector('.stem_answer .answer_p img, .stem_answer .answer_p math, .stem_answer .answer_p svg'))
+      if (!vision && (title.querySelector('img') || card.querySelector('.stem_answer .answer_p img')))
+        return reject('含图片，请开启 Flash 视觉识别');
+      if (title.querySelector('math, svg, video, audio') ||
+          card.querySelector('.stem_answer .answer_p math, .stem_answer .answer_p svg'))
         return reject('含图片、公式或多媒体');
 
-      const entry = { card, id: card.id.slice('question'.length), number, type, question, titleElement, options: [] };
+      const entry = { card, id: card.id.slice('question'.length), number, type, question, titleElement, imageRoot: title, options: [] };
       if (type === '填空题' || type === '简答题') {
         const containers = type === '填空题' ? Array.from(card.querySelectorAll('.blankItemDiv')) : [card];
         const declaredBlanks = Number(card.querySelector('input[name^="tiankongsize"]')?.value || containers.length);
@@ -74,7 +77,8 @@
           const marker = element.querySelector(':scope > span[data]');
           const textElement = element.querySelector(':scope > .answer_p');
           const letter = readLetter(marker);
-          return { letter, element, marker, textElement, text: clean(textElement?.innerText), code: marker?.getAttribute('data') };
+          return { letter, element, marker, textElement, text: clean(textElement?.innerText) ||
+            (globalThis.__chaoxingLocalOCR.pictures(textElement).length ? '【选项配图】' : ''), code: marker?.getAttribute('data') };
         });
         const allowedCode = type === '判断题' ? /^(?:true|false)$/ : /^[A-H]$/;
         if (!answerField || options.length < 2 || options.length > 8 || (type === '判断题' && options.length !== 2) ||
@@ -110,13 +114,12 @@
       throw Error(`第 ${question.number} 题作答区域已变化，请重新预览`);
   }
 
-  async function prepare(questions, { useOcr, preview = false }) {
+  async function prepare(questions, { useOcr, preview = false, vision = false }) {
     const payload = questions.map((question, index) => ({ id: index + 1, type: question.type,
       question: question.question, options: question.options.map(({ letter, text }) => ({ letter, text })),
       ...(question.type === '填空题' ? { blankCount: question.fields.length } : {}) }));
-    const result = useOcr ? await globalThis.__chaoxingLocalOCR.prepare(questions, payload,
-      png => send('ocrRecognize', { png, preview }), () => stopped) :
-      { payload, diagnostics: { totalMs: 0, fields: 0 } };
+    const result = await globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
+      png => send('ocrRecognize', { png, preview }), () => stopped, { useOcr, preview, vision });
     result.payload.forEach((item, index) => {
       if (!questionText(item.question)) throw Error(`第 ${questions[index].number} 题未读到有效题干`);
     });
@@ -159,7 +162,7 @@
   }
 
   async function preview(message) {
-    const assignment = readAssignment();
+    const assignment = readAssignment(message.vision);
     const pending = assignment.supported.filter(question => !answered(question));
     const sample = pending.slice(0, batchSize);
     const prepared = sample.length ? await prepare(sample, { useOcr: message.useOcr, preview: true }) :
@@ -169,7 +172,7 @@
   }
 
   async function run(message) {
-    const assignment = readAssignment();
+    const assignment = readAssignment(message.vision);
     const pending = assignment.supported.filter(question => !answered(question));
     const selected = pending.slice(0, message.limit === limitAll ? limitAll : batchSize);
     const review = [];
@@ -185,10 +188,10 @@
           return false;
         });
         if (!batch.length) continue;
-        const { payload } = await prepare(batch, { useOcr: message.useOcr });
+        const { payload, images } = await prepare(batch, message);
         for (const question of batch) checkCurrent(question);
         await send('report', { status: `作业第 ${batch[0].number}–${batch.at(-1).number} 题，正在请求模型` });
-        const result = await send('answer', { questions: payload, signature: `homework:${batch.map(question => question.id).join(',')}`,
+        const result = await send('answer', { questions: payload, images, signature: `homework:${batch.map(question => question.id).join(',')}`,
           chapterTitle: assignment.title });
         if (stopped) break;
         for (const [index, question] of batch.entries()) {

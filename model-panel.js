@@ -19,9 +19,32 @@ globalThis.modelPanel = (() => {
   const provider = el('provider'), model = el('model'), custom = el('model-id');
   for (const [id, info] of Object.entries(providers)) provider.add(new Option(info.label, id));
   let loaded = '', busy = true, locked = false, canSave = false;
+  const vision = el('vision');
+  const eligible = () => provider.value === 'deepseek' && model.value !== 'deepseek-v4-pro';
+  function describe() {
+    el('model-name').textContent = provider.value === 'deepseek' ? model.selectedOptions[0].text : providers[provider.value].label;
+    if (!eligible()) vision.checked = false;
+    vision.disabled = !eligible() || busy || locked;
+    el('vision-note').textContent = eligible() ? '本次题图和 OCR 漏读行发给 Flash，按量计费。' : '切换到 DeepSeek Flash 可用。';
+  }
   const controls = [provider, model, custom, input, remember, el('save-key'), el('clear-key')].filter(Boolean);
+  let lastRun = false;
+  function syncRun(state) {
+    if (state.enabled) {
+      vision.checked = !!state.vision;
+      if (state.engine && state.mode !== 'video') {
+        const active = resolve(state.engine);
+        el('model-name').textContent = active.label + ' · 运行中';
+      }
+    } else if (lastRun) {
+      vision.checked = false;
+      describe();
+    }
+    lastRun = !!state.enabled;
+  }
   function lock(value) {
     locked = value;
+    vision.disabled = !eligible() || busy || locked;
     for (const field of controls) field.disabled = busy || locked || (field === remember && !canSave);
     if (search) search.disabled = busy || locked || provider.value !== 'deepseek';
   }
@@ -36,6 +59,7 @@ globalThis.modelPanel = (() => {
     document.querySelector('label[for=key]').textContent = info.label + ' API Key';
     el('destination').textContent = ds ? '' : '题目发往 ' + new URL(info.base).host + '，联网核验关闭。';
     if (search && !ds) search.value = 'off';
+    describe();
   }
   async function load(id, effort) {
     busy = true;
@@ -65,21 +89,26 @@ globalThis.modelPanel = (() => {
     try { config = resolve(saved); } catch { config = resolve(); }
     provider.value = config.provider;
     await load(config.model, config.effort);
+    el('model-settings').open = !input.value;
   }
   model.onchange = () => {
+    describe();
     el('destination').textContent = model.value === 'flash-high' ? '深思增加推理时间和用量，不改变 OCR。' : '';
   };
-  provider.onchange = () => load().catch(error => { note.textContent = error.message; });
+  provider.onchange = () => {
+    vision.checked = false;
+    load().catch(error => { note.textContent = error.message; });
+  };
   function selection() {
     if (busy || loaded !== provider.value) throw Error('请等待服务设置加载完成');
     const high = !model.hidden && model.value === 'flash-high';
     const target = resolve({ provider: loaded, model: high ? 'deepseek-flash' : (model.hidden ? custom : model).value.trim(),
       effort: high ? 'high' : 'low' });
     const engine = { provider: loaded, model: target.model, effort: target.effort };
-    return { engine, target, key: input.value.trim(), persist: canSave && !!remember?.checked };
+    return { engine, target, vision: eligible() && vision.checked, key: input.value.trim(), persist: canSave && !!remember?.checked };
   }
   async function authorize(settings) {
-    if (!settings.key) throw Error('请填写当前服务的 API Key');
+    if (!settings.key) { el('model-settings').open = true; throw Error('请填写当前服务的 API Key'); }
     if (!settings.target.ds && !await chrome.permissions.request({ origins: [settings.target.origin] }))
       throw Error('未授权该服务域名，未发出请求');
   }
@@ -116,5 +145,5 @@ globalThis.modelPanel = (() => {
         .then(() => { note.textContent = '已取消记住，当前输入仅本次使用。'; }).catch(fail);
     };
   }
-  return { init, lock, selection, authorize, save };
+  return { init, lock, syncRun, selection, authorize, save };
 })();

@@ -8,6 +8,13 @@ const modelPanel = globalThis.modelPanel;
 function updateReviewControls(running = false) {
   const videoOnly = $('mode').value === 'video';
   $('key-block').hidden = videoOnly;
+  const quiz = $('mode').value === 'quiz';
+  $('speed-field').hidden = quiz;
+  $('mute').parentElement.hidden = quiz;
+  $('limit-field').hidden = videoOnly || quiz;
+  $('submit').parentElement.hidden = videoOnly;
+  $('uncertain').parentElement.hidden = $('mode').value !== 'course';
+  $('risk').hidden = $('mode').value !== 'course' || !$('submit').checked;
   $('ocr-controls').hidden = videoOnly;
   $('use-ocr').disabled = running || startBusy || previewBusy;
   $('preview-ocr').disabled = running || startBusy || previewBusy || tabId === null;
@@ -57,7 +64,7 @@ async function refresh(syncControls = false) {
     const submit = state.autoSubmit ?
       (state.allowUncertainSubmit ? '不确定题也自动提交' : '自动提交已开启') : '人工核对，不自动提交';
     $('status').textContent = state.enabled
-      ? (homeworkPage ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
+      ? (homeworkPage || state.mode === 'video' ? state.status : `${state.status || '正在运行'}｜${mode}｜${submit}`)
       : (state.status || '未启动').replace(/^已停止(?=：)/, '上次运行已停止');
     if (state.notificationError) $('notification-result').textContent = state.notificationError;
     $('progress').textContent = homeworkPage
@@ -71,6 +78,7 @@ async function refresh(syncControls = false) {
     $('start').disabled = state.enabled || startBusy || previewBusy;
     $('mode').disabled = state.enabled || startBusy || homeworkPage;
     $('mute').disabled = state.enabled;
+    modelPanel.syncRun(state);
     if (syncControls) {
       $('submit').checked = state.enabled && state.autoSubmit === true;
       if (state.enabled) $('mode').value = ['course', 'video', 'homework'].includes(state.mode) ? state.mode : 'quiz';
@@ -131,17 +139,22 @@ $('start').addEventListener('click', async () => {
     const speed = Number($('speed').value);
     const mute = $('mute').checked;
     const useOcr = mode !== 'video' && $('use-ocr').checked;
+    const vision = settings?.vision === true;
     const homeworkLimit = Number($('homework-limit').value);
     const searchMode = homeworkPage ? $('homework-search-mode').value : 'off';
     if (settings) await modelPanel.save(settings);
     if (homeworkPage) await loadHomeworkScript();
-    await message('start', { apiKey: settings?.key || '', engine: settings?.engine, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
+    await message('start', { apiKey: settings?.key || '', engine: settings?.engine, vision, mode, speed, mute, useOcr, quizLimit: Number($('quiz-limit').value), homeworkLimit, searchMode,
       autoSubmit, allowUncertainSubmit });
-    if (!homeworkPage) $('key').value = '';
+    if (settings) {
+      modelPanel.syncRun({ enabled: true, vision, engine: settings.engine, mode });
+      if (settings.persist) $('model-settings').open = false;
+      else $('key').value = '';
+    }
     let reply;
     try { reply = await chrome.tabs.sendMessage(tabId, homeworkPage
-      ? { type: 'homeworkStart', limit: homeworkLimit, useOcr }
-      : { type: 'start', mode, speed, mute, useOcr }); }
+      ? { type: 'homeworkStart', limit: homeworkLimit, useOcr, vision }
+      : { type: 'start', mode, speed, mute, useOcr, vision }); }
     catch { await message('stop'); throw Error('页面未加载新版脚本，已取消启动。请刷新页面后重试。'); }
     if (reply?.ok !== true) {
       await message('stop');
@@ -159,6 +172,7 @@ $('reload-course').addEventListener('click', async () => {
   } catch (error) { $('error').textContent = error.message; }
 });
 $('mode').addEventListener('change', () => {
+  if ($('mode').value === 'video') $('vision').checked = false;
   updateReviewControls(!$('stop').disabled);
 });
 $('submit').addEventListener('change', () => updateReviewControls(!$('stop').disabled));
@@ -206,7 +220,7 @@ $('preview-ocr').addEventListener('click', async () => {
     }
     if (homeworkPage) await loadHomeworkScript();
     const response = await chrome.tabs.sendMessage(tabId, homeworkPage
-      ? { type: 'homeworkPreview', useOcr: $('use-ocr').checked } : { type: 'previewOcr' });
+      ? { type: 'homeworkPreview', useOcr: $('use-ocr').checked, vision: $('vision').checked } : { type: 'previewOcr', useOcr: $('use-ocr').checked });
     if (!response?.ok) throw Error(response?.error || '未连接课程页，请刷新课程页');
     const value = response.value;
     const sample = value.payload.map(q => `${value.numbers?.[q.id - 1] ?? q.id}. [${q.type}] ${q.question}` +
@@ -217,6 +231,7 @@ $('preview-ocr').addEventListener('click', async () => {
       ? `共 ${value.count} 题，待填 ${value.pending} 题，已有 ${value.answered} 题，需手动 ${value.unsupported.length} 题。`
       : '') + `预览 ${value.payload.length} 题 · ${value.diagnostics.totalMs} ms · ${value.diagnostics.fields} 个字段走 OCR` +
       (value.diagnostics.preservedFields ? ` · ${value.diagnostics.preservedFields} 个字段保留原文` : '') +
+      (value.diagnostics.pictures ? ` · ${value.diagnostics.pictures} 张配图未上传` : '') +
       (value.diagnostics.retries ? ` · 补识 ${value.diagnostics.retries} 次` : '') +
       (value.diagnostics.conflicts ? ` · 同字复核 ${value.diagnostics.conflicts} 处` : '');
   } catch (error) {

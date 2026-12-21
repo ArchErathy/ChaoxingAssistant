@@ -47,21 +47,21 @@ async function applyText(q, text){
   throw Error(`第 ${q.number} 题简答未确认网站保存，请检查页面`);
  }finally{observer.disconnect();}
 }
-async function run(limit=8){
+async function run(limit=8,vision=false){
  if(running)throw Error('考试辅助已在运行');running=true;stopped=false;
  let written=0;const uncertain=[];
  try{
   const all=extract(),pending=all.filter(q=>!answered(q)).slice(0,limit===100?100:8);
   for(let offset=0;offset<pending.length&&!stopped;offset+=8){
    const qs=pending.slice(offset,offset+8);let input=qs.map(payload);
-   const converted=await __chaoxingLocalOCR.prepare(qs,input,png=>send('ocrRecognize',{png}),()=>stopped);input=converted.payload;
+   const converted=await __chaoxingLocalOCR.prepareBatch(qs,input,png=>send('ocrRecognize',{png}),()=>stopped,{vision});input=converted.payload;
    if(stopped)break;
    const invalidStem = input.findIndex(item => !isQuestionText(item.question));
    if (invalidStem >= 0) throw Error(`第 ${qs[invalidStem].number} 题 OCR 后未得到有效题干`);
    await send('report',{status:`考试辅助：处理 ${offset+1}–${offset+qs.length}/${pending.length}，保留已有答案`});
    let result;
    try {
-    result = await send('answer', {questions: input, signature: 'exam-' + qs.map(q => q.id).join('-'),
+    result = await send('answer', {questions: input, images:converted.images, signature: 'exam-' + qs.map(q => q.id).join('-'),
      chapterTitle: document.querySelector('.h2_subject')?.textContent || '考试'});
    } catch (error) {
     throw Error(`本批原题号 ${qs.map(q => q.number).join('、')}：${error.message}`);
@@ -85,7 +85,7 @@ async function run(limit=8){
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(m.type==='examContext'){(async()=>{const qs=extract();const data=new TextEncoder().encode(document.querySelector('.h2_subject')?.textContent+'|'+qs.map(q=>q.id).join(','));const hash=await crypto.subtle.digest('SHA-256',data);return [...new Uint8Array(hash)].map(b=>b.toString(16).padStart(2,'0')).join('');})().then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e.message}));return true;}
  if(m.type==='examPreview'){preview().then(value=>reply({ok:true,value}),e=>reply({ok:false,error:e.message}));return true;}
- if(m.type==='examStart'){if(running){reply({ok:false,error:'已在运行'});return;}run(m.limit);reply({ok:true});}
+ if(m.type==='examStart'){if(running){reply({ok:false,error:'已在运行'});return;}run(m.limit,m.vision===true);reply({ok:true});}
  if(m.type==='stop'){stopped=true;reply({ok:true});}
 });
 })();

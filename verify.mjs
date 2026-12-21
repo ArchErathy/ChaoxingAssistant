@@ -163,6 +163,36 @@ for (const [engine, endpoint, id] of [
 }
 console.log('通过：多服务路由、权限拒绝、模型参数、JSON 代码块');
 
+// Synthetic one-pixel PNG. Only an opted-in Flash job may receive image parts.
+const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const startVision = (vision,engine={}) => send({type:'start',tabId:45,mode:'quiz',apiKey:'test-only',vision,engine},panel);
+const imageRequest = images => send({type:'answer',questions,signature:'img',images},{tab:{id:45,url}});
+const images = [{id:1,letter:'B',data},{id:1,line:1,data}];
+const beforeVision = fetchCount;
+assert.equal((await startVision(true,{provider:'qwen'})).ok,false);
+assert.equal((await startVision(true,{model:'deepseek-v4-pro'})).ok,false);
+assert.equal((await startVision(false)).ok,true);
+assert.equal((await imageRequest(images)).ok,false);
+await send({type:'stop',tabId:45});
+assert.equal((await startVision(true)).ok,true);
+for (const invalid of [[{id:1,data:'https://example.org/test.png'}],[{id:3,data}],
+  [{id:1,letter:'Z',data}],Array(13).fill(images[0])]) {
+  assert.equal((await imageRequest(invalid)).ok,false);
+}
+assert.equal(fetchCount,beforeVision);
+replies.push({finish_reason:'stop',content:valid});
+const visionResult=await imageRequest(images);
+assert.equal(visionResult.ok,true,visionResult.error);
+const parts=requestBodies.at(-1).messages.at(-1).content;
+assert.deepEqual(parts.map(p=>p.type),['text','text','image_url','text','image_url']);
+assert.match(parts[1].text,/选项 B/);
+assert.match(parts[3].text,/文字行 1/);
+assert.equal(parts[2].image_url.url,data);
+assert.equal(parts[2].image_url.detail,'high');
+assert(!JSON.stringify(state.get('tab_45')).includes('base64'));
+await send({type:'stop',tabId:45});
+console.log('通过：视觉启用限制、图片数量与来源、题号和选项绑定、会话不保存图片');
+
 let content = readFileSync(join(root, 'content.js'), 'utf8');
 content = content.replace(/\}\)\(\);\s*$/, 'window.__test = { step, afterVideo, leaveMaterials, nextUnit, setMode: mode => {state={mode}}, incompleteWarning, clickOption, playVideo, playSectionVideos, isBuffering, restartStalledPlayback, progressMoved, findVideo, applySpeed, skipCompletedVideos };})();');
 const win = {};
