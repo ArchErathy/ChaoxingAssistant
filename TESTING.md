@@ -1,5 +1,42 @@
 # 版本验证说明
 
+## 0.8.1 正式版
+
+在 Node.js 24 运行 `node verify.mjs` 和 `node verify-recovery.mjs`。使用可解析到 Playwright 的开发环境，在 Chrome 和 Edge 分别运行下列离线场景。普通用户无需安装 Node.js 或 Playwright。
+
+```sh
+node tests/checkpoint.cjs chrome
+node tests/checkpoint.cjs msedge
+node tests/course-recovery.cjs chrome
+node tests/course-recovery.cjs msedge
+```
+
+覆盖课程面板、断点、同节视频、重试、限额、停止、未完成提醒和人工核对。测试使用模拟页面和模型响应，不代表真实课程的所有故障都可以恢复。
+
+## 0.8.0-beta.4 异常记录和断点
+
+安装 Playwright 和对应浏览器后运行 `node tests/checkpoint.cjs msedge` 和 `node tests/checkpoint.cjs chrome`。脚本使用本地课程、模拟扩展接口和真实面板脚本，检查第二个视频报错、页面刷新、后台重启、课程与小节校验、重复点击、手动停止、通知记录、测验待核对和标签页清理。不需要密钥或真实账号。
+
+## 0.8.0-beta.3 异常接管与返回课程
+
+运行 `node verify.mjs` 和 `node verify-recovery.mjs`。具备 Playwright、Chrome 和 Edge 的开发环境还可运行 `node tests/course-recovery.cjs chrome` 和 `node tests/course-recovery.cjs msedge`。测试使用本地模拟课程、媒体状态和模型响应，不连接真实课程或计费 API。
+
+模拟第二个视频故障，第一次诊断重试，第二次请求续播。检查进度前进后回到播放监测、第一段没有重播。另测目标换节、误进其他节、未完成任务提示、用户停止、播放器替换、连续等待上限、弹窗无变化和关闭开关。最后验证本地演练。此前真实单次诊断结果不能证明模型在异常时一定会给出有效建议。
+
+## 0.8.0-beta.2 单次诊断与播放状态同步
+
+Edge 的扩展弹窗获得焦点时，所属窗口可能报告未聚焦。手动诊断仅在原窗口仍是最近聚焦窗口、发起请求的面板仍可见且持有焦点、课程标签未变化时继续。自动恢复仍要求浏览器窗口位于前台。运行 `node verify-recovery.mjs` 验证单次请求、焦点、拒绝额外动作、计数与密钥隔离。
+
+实测一次 DeepSeek Flash，暂停画面的小节号和状态均与实际一致，耗时 3.1 秒，未显示的时间留空。未验证真实故障时的自动点击。
+
+Edge 实测在参考资料页启动后能回到同节视频。旧版短时缓冲后，播放器时间持续前进，面板却仍显示等待网络。运行 `node verify.mjs` 模拟中断、跳转和恢复，检查恢复正常播放后状态仅更新一次。只播放视频模式的停止提示也已明确，停止自动操作后仍可手动暂停播放器。
+
+## 0.8.0-beta.1 课程异常恢复
+
+运行 `node verify.mjs` 和 `node verify-recovery.mjs`。后者模拟截图、离屏画布和 API，覆盖来源、模型限制、标签页变化、限次、取消及响应校验。浏览器打开 `rehearse.html` 切换六种场景。网络错误和提示各点击一次，加载中不点击，任务未完成和控件变化都要阻止操作，无效重试只点击一次。演练不需要模型、安装或真实账号。
+
+Chrome、Edge 离线页面测试另覆盖课程无法识别后的自动恢复、关闭开关、停止后迟到的建议和任务确认提示。未在登录课程上截图，未调用真实付费 API。实际站点弹窗匹配率、浏览器权限和云端诊断效果仍需实测。
+
 ## 0.7.0 按需视觉识别与面板
 
 隔离的 Chrome 和 Edge 用合成图片验证章节、作业和考试的纯图题干、选项绑定及本地 OCR 断开时的文字行回退。预览不包含图片数据，模型设置按服务隔离。更新后的首页、视频、连续模式和考试面板在 350 像素宽度下检查布局。

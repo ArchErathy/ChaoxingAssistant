@@ -2,25 +2,27 @@
 
 想确认 DeepSeek 能否看懂课程页，先停掉任务，打开视频页，在「课程模式」勾选「AI 异常辅助恢复」，点 **截图诊断一次**。不用点「开始」。
 
-> 适用版本为 **0.8.0-beta.3**。主分支 0.7.0 的「按需视觉识别」处理题图和漏读文字，没有课程截图诊断。只想试用流程可以先做免费演练。
+> 适用版本为 **0.8.1**。普通异常记录与手动续跑无需付费。AI 辅助恢复需要 HTTPS 课程页、DeepSeek Flash Key 和额度。此功能会向 DeepSeek 发送前台标签页可见区域截图，请先检查隐私。可先用免费演练熟悉流程。
 
-## 1. 获取带诊断按钮的版本
+## 异常停止后怎么继续
 
-- **下载 ZIP**　[下载测试分支](https://github.com/ArchErathy/ChaoxingAssistant/archive/refs/heads/codex/recovery-beta.zip)，把文件完整解压到单独的固定目录。
-- **使用 Git**　在正式版目录的上一级运行下面的命令，保留原来的安装。
+1. 保留原标签页，在「课程模式」展开「异常记录」。最近 20 条按时间倒序，包含小节、板块、视频序号和故障类别。未开启 AI 恢复也能记下异常。停止后可清空记录，断点仍保留。
+2. 手动处理异常。回到原账号、课程、小节和板块后点「从断点继续」。同节多个视频优先检查原视频，已完成状态和播放位置由平台决定，不强制拖动进度。手动停止也可留断点。未能核实课程、班级、用户或小节标识时无法续跑。
+3. 续跑使用原模式和本轮计数，按面板中的模型、倍速和其他开关运行。自动提交和 AI 异常恢复默认不重新打开。需要使用时请重新勾选。未记住 Key 时需再填写。
+4. 本节已发起过模型请求或见到已填写内容时，请手动核对、完成测验，留在显示成绩的页面再继续。不会靠再次发题确认提交结果。「重新开始」创建新一轮，可能重复计费。
+5. 这项功能限课程页，独立作业和考试不适用。断点和记录保存在标签页会话，刷新可保留。关闭标签页、重载扩展、重启浏览器或在同一标签启动其他课程会清除。正常完成后断点消失。
+
+## 1. 安装或更新正式版
+
+从 [v0.8.1 发布页](https://github.com/ArchErathy/ChaoxingAssistant/releases/tag/v0.8.1) 下载压缩包，完整解压到固定目录。也可用 Git 获取主分支。
 
 ```sh
-git clone --branch codex/recovery-beta --single-branch https://github.com/ArchErathy/ChaoxingAssistant.git ChaoxingAssistant-beta
+git clone https://github.com/ArchErathy/ChaoxingAssistant.git
 ```
 
-已按上面的命令安装过测试版，更新时运行以下命令。先运行第一行，结果应显示 `codex/recovery-beta`，确认后再执行第二行。如果显示 `main`，请改用上面的独立目录。
+在 Edge 打开 `edge://extensions`，或在 Chrome 打开 `chrome://extensions`。开启开发人员模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。
 
-```sh
-git -C ChaoxingAssistant-beta branch --show-current
-git -C ChaoxingAssistant-beta pull --ff-only
-```
-
-在 Edge 打开 `edge://extensions`，或在 Chrome 打开 `chrome://extensions`。开启开发人员模式，选择「加载解压缩的扩展」，选中包含 `manifest.json` 的文件夹。更新已有目录时，点对应卡片的「重新加载」。保存手工输入后刷新课程页，确认看到「学习通助手 · AI 恢复测试版」和 **0.8 β3**。
+更新前先停止任务，保存手动输入。将新版文件覆盖到原目录，保留 `native-host/manifest.installed.json`。点扩展卡片的「重新加载」，刷新普通课程页，确认「学习通自动刷课与考试助手」显示 **0.8.1**。若用 Git 更新，请确认本地分支为 `main` 且没有待保存的修改，再执行 `git pull --ff-only`。
 
 单独安装时需重新填写自己的 Key。请勿同时启动两个版本。视觉诊断无需安装 OCR、后台程序或其他控制工具。
 
@@ -67,7 +69,7 @@ git -C ChaoxingAssistant-beta pull --ff-only
 3. 模型只能建议等待、重试加载、关闭普通提示、续播当前视频或转人工。扩展再次核实控件和小节。播放器恢复需要看到进度前进、播放结束或平台标记完成。换节时要核对预期页面，避免重复点下一节。
 4. 成功后自动返回原来的流程。打开「本轮诊断记录」看最近 12 条步骤，寻找「已验证，继续」。同一异常最多分析 3 次、请求续播 1 次，每轮自动诊断总计最多 10 次。
 
-**已经显示「已停止」的旧任务不会自行重启。** 请先处理报错，再重新勾选并开始。手动停止、需验证或确认、测验提交异常、操作无效、超过上限都会终止或转人工。真实页面能否恢复取决于可识别的控件及模型建议。
+**已经显示「已停止」的旧任务不会自行重启。** 请先处理报错，优先选择「从断点继续」。手动停止、需验证或确认、测验提交异常、操作无效、超过上限都会终止或转人工。真实页面能否恢复取决于可识别的控件及模型建议。
 
 ## 5. 排错与反馈
 
@@ -75,12 +77,12 @@ git -C ChaoxingAssistant-beta pull --ff-only
 | --- | --- |
 | 看不到按钮 | 核对版本及安装目录，选「只播放视频」并勾选恢复。任务运行中需先停止 |
 | 提示刷新课程页或找不到接收端 | 重新加载正确的扩展，保存手动输入后刷新课程页，再从课程标签打开扩展 |
-| 提示窗口不在前台或页面切换 | 保持同一窗口、标签和弹窗在前台。在 Edge 上使用旧测试包时请更新到 Beta 3 |
+| 提示窗口不在前台或页面切换 | 保持同一窗口、标签和弹窗在前台。在 Edge 上使用旧版本时请更新到 0.8.1 |
 | 提示未截图、需要人工核对 | 检查是否有验证、任务确认或测验。由本人处理，勿反复点诊断 |
 | 诊断接口 HTTP 错误 | 记录状态码，核对模型、Key、账户额度和网络。不要贴完整请求或响应 |
 | 能返回结果但与画面不符 | 记录当时可见的控件、预期和实际结果。单次识别正确不代表所有页面都能识别 |
 
-开发者可在测试分支根目录用 Node.js 运行 `node verify-recovery.mjs`，检查模拟截图、请求次数、前台保护和结果校验。此脚本不用真实 Key。详细范围见[测试说明](https://github.com/ArchErathy/ChaoxingAssistant/blob/codex/recovery-beta/TESTING.md)。
+开发者可在仓库根目录用 Node.js 运行 `node verify-recovery.mjs`，检查模拟截图、请求次数、前台保护和结果校验。此脚本不用真实 Key。详细范围见[测试说明](https://github.com/ArchErathy/ChaoxingAssistant/blob/main/TESTING.md)。
 
 ### 让 DeepSeek 帮你排查
 
@@ -88,4 +90,4 @@ git -C ChaoxingAssistant-beta pull --ff-only
 
 > 请先检查当前分支和 manifest.json 的 version_name。我在 [浏览器及版本] 的 [本地演练 / 单次诊断 / 自动恢复] 中，按 [步骤] 操作，预期 [结果]，实际看到 [脱敏提示]。请核对 popup.js 的入口、content.js 与 recovery-page.js 的页面检查、background.js 和 recovery-worker.mjs 的截图及响应校验。先用模拟测试定位问题，区分已验证事实和猜测。不要读取密钥、上传截图、调用付费接口或操作真实课程。
 
-仍有问题可[提交视觉诊断反馈](https://github.com/ArchErathy/ChaoxingAssistant/issues/new?template=visual-diagnosis.md)。请只附脱敏后的错误文字和复现步骤，勿上传 Key、Cookie、带参数的课程链接、完整日志或未打码截图。参见[测试版隐私说明](https://github.com/ArchErathy/ChaoxingAssistant/blob/codex/recovery-beta/PRIVACY.md)。
+仍有问题可[提交视觉诊断反馈](https://github.com/ArchErathy/ChaoxingAssistant/issues/new?template=visual-diagnosis.md)。请只附脱敏后的错误文字和复现步骤，勿上传 Key、Cookie、带参数的课程链接、完整日志或未打码截图。参见[隐私说明](https://github.com/ArchErathy/ChaoxingAssistant/blob/main/PRIVACY.md)。

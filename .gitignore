@@ -12,5 +12,6 @@ experiments/
 release/
 **/manifest.installed.json
 /verify-*
+!/verify-recovery.mjs
 /tools/*
 !/tools/test-background.cjs

@@ -2,11 +2,29 @@
 
 **DeepSeek 等多模型答题 · 本地 OCR 识题 · 视频连播 · 章节测验 · 作业与考试辅助**
 
-面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.7.0**，采用 [MIT 许可证](LICENSE)。
+面向超星学习通网页端的 Chrome / Microsoft Edge 通用扩展，由 ArchErathy 维护。当前源码版本 **0.8.1**，采用 [MIT 许可证](LICENSE)。
 
-> **想测试 DeepSeek 视觉诊断？** [使用与排错教程](docs/visual-diagnosis.md) · [下载独立测试版](https://github.com/ArchErathy/ChaoxingAssistant/archive/refs/heads/codex/recovery-beta.zip)
->
-> 当前 `main` 分支 0.7.0 的视觉功能用于识题。课程页「截图诊断一次」在 `codex/recovery-beta` 分支。可先用测试包里的 `rehearse.html` 免费演练，再决定是否发送课程截图进行付费诊断。
+[下载 v0.8.1 正式版 ZIP](https://github.com/ArchErathy/ChaoxingAssistant/releases/download/v0.8.1/ChaoxingAssistant-0.8.1.zip) · [安装与更新](#安装和使用) · [断点与视觉诊断](docs/visual-diagnosis.md) · [反馈问题](https://github.com/ArchErathy/ChaoxingAssistant/issues/new?template=visual-diagnosis.md)
+
+## 使用要求
+
+| 需要的功能 | 使用条件 |
+| --- | --- |
+| 安装扩展 | Windows 10/11，建议使用新版 Chrome 或 Edge，扩展清单最低版本为 102。开启开发人员模式并加载解压后的目录 |
+| 只播放视频、记录异常、手动续跑 | 无需 Key 或 OCR。断点限同一标签页的原账号、课程、小节和板块 |
+| 本地 OCR | 需要 Windows 简体中文 OCR 组件。在「OCR工作台.cmd」为当前浏览器注册扩展 ID |
+| AI 文本功能 | 自备所选服务的 API Key 和可用额度。浏览器本机记住 Key 时采用明文存储 |
+| AI 异常辅助恢复 | 使用 HTTPS 课程页和 DeepSeek Flash，允许扩展访问当前标签页，保持课程在前台。启用后可见区域截图会发往 DeepSeek 并计费，可能含个人信息 |
+
+请遵守学校、课程和平台的使用规则，仅在获准的场景使用。不要公开 Key、Cookie、课程链接参数或未脱敏截图。详见[数据与权限说明](PRIVACY.md)。
+
+## 0.8.1 新功能
+
+- **异常记录与断点**　在「课程模式」查看最近 20 条事件。解决问题后回到原板块，点「从断点继续」。刷新课程页可保留，关闭标签页、重载扩展或重启浏览器会清除。已请求过答案的测验需手动核对，完成后留在成绩页继续。
+- **按需恢复**　在「只播放视频」或「视频与测验」勾选「AI 异常辅助恢复」后点「开始」。仅本轮生效。遇到指定故障时可等待、重试、关闭普通提示或续播，核实进度或页面后继续。无法核实时交给用户处理。不会自动确认任务、跳过陌生页面或接管测验、作业和考试。
+- **费用控制**　自动诊断每次故障最多 3 次，每轮最多 10 次。后台不截图，最多等 60 秒切回。手动「截图诊断一次」单独计费，只显示结果。可先双击 `rehearse.html` 免费演练，不截图、不联网。
+
+## 课程功能
 
 课程模式支持跳过已完成视频、同节多视频、暂停恢复、手动倍速和异常通知。章节测验支持单选、多选、判断、填空及简答，可选择填写后核对或自动提交。
 
@@ -76,6 +94,7 @@
 
 ```sh
 node verify.mjs
+node verify-recovery.mjs
 ```
 
 提交问题时请提供版本、浏览器版本、运行模式、错误文字和可复现步骤。截图应遮盖账号、Key 和带登录参数的地址。

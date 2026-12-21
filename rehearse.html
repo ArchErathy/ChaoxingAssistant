@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>异常恢复演练 · 学习通助手</title>
+<link rel="stylesheet" href="popup.css"></head>
+<body class="rehearsal">
+<main>
+<header><h1>异常恢复演练</h1><small>本地模拟</small></header>
+<p>只操作下方的模拟页面。模型建议由样例提供，不会截图、访问课程或调用 API。</p>
+<label for="scenario">测试场景</label>
+<select id="scenario">
+<option value="resume">视频中断 · 重试后续播并返回课程</option>
+<option value="retry">网络异常 · 重试加载</option>
+<option value="dismiss">普通提示 · 关闭弹窗</option>
+<option value="wait">内容加载中 · 等待</option>
+<option value="unsafe">任务未完成 · 人工确认</option>
+<option value="changed">按钮已被替换 · 取消操作</option>
+<option value="stuck">重试无变化 · 停止重复点击</option>
+</select>
+<section id="stage" aria-label="模拟课程区域"><div role="dialog" aria-labelledby="problem"><p id="problem"></p><button id="control" type="button"></button></div><div id="demo-video" hidden><strong id="demo-state"></strong><br><progress id="demo-progress" value="12" max="30"></progress></div><strong hidden id="success">课程内容已就绪</strong></section>
+<button id="go" type="button">开始演练</button>
+<ol id="log" aria-live="polite"></ol>
+</main><script src="recovery-page.js"></script><script src="rehearse.js"></script></body></html>

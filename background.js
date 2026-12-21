@@ -51,6 +51,7 @@ function cancelOcr(tabId) {
 }
 
 import './models.js';
+import { recoveryPage, diagnosePage, previewDiagnosis } from './recovery-worker.mjs';
 const models = globalThis.assistantModels;
 const controllers = new Map();
 const inFlight = new Set();
@@ -124,10 +125,88 @@ async function readState(tabId) {
 async function writeState(tabId, state) {
   await chrome.storage.session.set({ [keyFor(tabId)]: state });
 }
-async function stopWithNotification(tabId, reason) {
+// Session only. Never keep arbitrary page text, model output, URLs or credentials in the journal.
+function courseScope(url) {
+  try {
+    const {origin, searchParams} = new URL(url);
+    const p = Object.fromEntries([...searchParams].map(([k,v])=>[k.toLowerCase(), v]));
+    const ids = [p.courseid, p.clazzid || p.classid, p.cpi];
+    return ids.every(v => /^\d{1,25}$/.test(v || '')) ? [origin,...ids].join('|') : '';
+  } catch { return ''; }
+}
+function cleanPoint(p) {
+  if (!/^\d{1,25}$/.test(p?.unit || '')) return null;
+  const section = /^\d{1,4}(?:\.\d{1,4}){0,4}$/.test(p.section) ? p.section : '';
+  const kind = ['视频','资料','章节测验'].includes(p.kind) ? p.kind : '待识别';
+  const video = kind === '视频' && Number.isInteger(p.video) && p.video > 0 && p.video <= 100 ? p.video : 0;
+  return {unit:String(p.unit), section, kind, video};
+}
+function issueLabel(reason) {
+  return [
+    [/仍有任务|未完成任务|人工确认|验证或确认/, '需要人工确认'],
+    [/OCR|漏读|补识/, 'OCR 识别失败'],
+    [/提交|成绩页/, '提交结果待核对'],
+    [/编辑器|同步|填写|答案无法核对/, '填写或同步失败'],
+    [/题目|题型|识题|选项/, '题目识别不完整'],
+    [/上限|已请求过|重复调用/, '达到限制或重复请求'],
+    [/模型|接口|服务|Key|额度|API/i, '模型请求异常'],
+    [/小节|下一节|目录|换节/, '课程切换异常'],
+    [/视频|播放|缓冲/, '播放异常'],
+    [/板块|页签|布局/, '无法识别板块'],
+    [/超时|加载|网络/, '页面加载异常']
+  ].find(([pattern])=>pattern.test(reason))?.[1] || '运行异常';
+}
+function journal(state, label) {
+  const entry = { at:Date.now(), label, point:state.point, mode:state.mode };
+  return [...(state.issues || []), entry].slice(-20);
+}
+function pausedState(state, status, failure = false) {
+  const update = {...state, enabled:false, apiKey:'', status};
+  if (!state.courseTask) return update;
+  if (failure) update.issues = journal(state, issueLabel(status));
+  update.checkpoint = state.point && state.scope ? {...state.point, id:state.cycle,
+    review:state.point.kind === '章节测验' && !!state.requestedUnits?.includes(state.point.unit)} : null;
+  return update;
+}
+const startingCourse = new Set();
+async function startCourse(tabId, tab, state, message, sender) {
+  if (startingCourse.has(tabId) || inFlight.has(tabId)) throw Error('上一轮仍在处理，请稍后重试');
+  startingCourse.add(tabId);
+  try {
+    const previous = await readState(tabId);
+    const scope = courseScope(tab.url);
+    const same = previous?.courseTask && previous.scope === scope;
+    if (previous?.enabled && (!previous.scope || same)) throw Error('已有任务运行中，请先停止');
+    state.courseTask = true;
+    state.scope = scope;
+    state.issues = same ? previous.issues : [];
+    state.cycle = globalThis.crypto?.randomUUID?.() || String(Date.now());
+    if (message.resumeId != null) {
+      const cp = previous?.checkpoint;
+      if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html') || !scope || !same ||
+          !cp || cp.id !== message.resumeId || state.mode !== previous.mode)
+        throw Error('断点已变化，请回到原课程并重新打开面板');
+      const page = await chrome.tabs.sendMessage(tabId, {type:'checkResume', checkpoint:cp}, {frameId:0})
+        .catch(()=>null);
+      if (!page?.ok) throw Error(page?.error || '无法核实断点，请刷新课程页');
+      if (courseScope((await chrome.tabs.get(tabId)).url) !== scope) throw Error('课程已切换');
+      Object.assign(state, {point:previous.point, checkpoint:cp, attempted:previous.attempted,
+        completed:previous.completed, quizLimit:previous.quizLimit, requestedUnits:previous.requestedUnits,
+        recoveryLog:previous.recoveryLog, status:'正在核对断点'});
+      if (state.recovery && previous.budgetId) state.runId = previous.budgetId;
+    }
+    state.budgetId = state.runId || (message.resumeId ? previous.budgetId : null);
+    await writeState(tabId,state);
+    return publicState(state);
+  } finally { startingCourse.delete(tabId); }
+}
+async function stopWithNotification(tabId, reason, cycle, point) {
   const current = await readState(tabId);
-  if (!current?.enabled) return { notified: false };
-  await writeState(tabId, { ...current, enabled: false, apiKey: '', status: '已停止：' + reason });
+  if (!current?.enabled || (cycle && cycle !== current.cycle)) return { notified: false };
+  const location = cleanPoint(point);
+  if (location && (!current.point || (current.point.unit === location.unit && current.point.kind === location.kind)))
+    current.point = location;
+  await writeState(tabId, pausedState(current, '已停止：' + reason, true));
   try {
     await chrome.notifications.create('task-stopped-' + tabId, {
       type: 'basic', iconUrl: 'notification.png', title: '学习通助手：任务已停止',
@@ -143,7 +222,7 @@ async function stopWithNotification(tabId, reason) {
 }
 function publicState(state) {
   if (!state) return { enabled: false, status: '未启动' };
-  const { apiKey, attempted, ...safe } = state;
+  const { apiKey, attempted, scope, budgetId, ...safe } = state;
   return safe;
 }
 function checkQuestions(questions) {
@@ -293,8 +372,10 @@ async function askModel(session, questions, context, tabId, onRetry, evidence = 
   };
 }
 
+// Order short state changes per tab. Stop must never wait on network, OCR or an AI request.
+const changes = new Map();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  (async () => {
+  const handle = async () => {
     if (message.type === 'checkOcr') {
       if (sender.tab || !isPanel(sender)) throw Error('仅允许扩展弹窗检查本地 OCR');
       const result = await requestOcrHost('ping');
@@ -319,6 +400,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(!/^[a-f0-9]{64}$/.test(reportKey))throw Error('考试标识无效');
       const k='examReport:'+reportKey;return (await chrome.storage.local.get(k))[k]||null;
     }
+    if (message.type === 'previewDiagnosis') {
+      if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html'))
+        throw Error('仅允许从课程面板发起单次诊断');
+      return previewDiagnosis({message, tabId, readState, controllers, models});
+    }
     if (message.type === 'start') {
       const tab = await chrome.tabs.get(tabId);
       const isHomework = isHomeworkUrl(tab.url);
@@ -335,7 +421,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (isHomework && ![8, 100].includes(homeworkLimit)) throw Error('作业题数上限不受支持');
       const isExam = /\/exam-ans\/mooc2\/exam\/preview(?:[?#]|$)/.test(tab.url);
       if (isExam && !/^[a-f0-9]{64}$/.test(message.examKey || '')) throw Error('请从考试模式启动');
-      const target = models.resolve(mode === 'video' ? {} : message.engine);
+      const recovery = message.recovery === true;
+      const target = models.resolve(mode === 'video' && !recovery ? {} : message.engine);
+      if (recovery && (sender.tab || sender.url !== chrome.runtime.getURL('popup.html') ||
+          !recoveryPage(tab.url) || !['course','video'].includes(mode) || !target.ds || target.model !== 'deepseek-flash' ||
+          typeof message.apiKey !== 'string' || !message.apiKey.trim()))
+        throw Error('请从 HTTPS 课程页使用 DeepSeek Flash 启用异常恢复');
       if (!target.ds && (!isPanel(sender) || sender.tab ||
           !await chrome.permissions.contains({ origins: [target.origin] }))) throw Error('请在面板中授权所选服务的接口域名');
       const engine = { provider: target.provider, model: target.model, effort: target.effort };
@@ -344,8 +435,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const vision = message.vision === true && mode !== 'video';
       if (vision && (sender.tab || !isPanel(sender) || !target.ds || target.model !== 'deepseek-flash'))
         throw Error('请在扩展面板选择 DeepSeek Flash 后启用视觉识别');
-      const state = { engine, vision, examKey: isExam ? message.examKey : null, searchMode, searchHistory: [],
-        useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' ? '' : message.apiKey.trim(), mode, speed,
+      const state = { engine, vision, recovery, runId: recovery ? crypto.randomUUID() : null, examKey: isExam ? message.examKey : null, searchMode, searchHistory: [],
+        useOcr: mode !== 'video' && message.useOcr !== false, quizLimit, enabled: true, apiKey: mode === 'video' && !recovery ? '' : message.apiKey.trim(), mode, speed,
         mute: message.mute !== false,
         autoSubmit: !isExam && !isHomework && mode !== 'video' && message.autoSubmit === true,
         allowUncertainSubmit: !isExam && mode === 'course' && message.autoSubmit === true && message.allowUncertainSubmit === true,
@@ -360,10 +451,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } finally { inFlight.delete(tabId); }
         return publicState(await readState(tabId));
       }
+      if (!isExam) return startCourse(tabId, tab, state, message, sender);
       await writeState(tabId, state);
       return publicState(state);
     }
     const state = await readState(tabId);
+    if (message.cycle && message.cycle !== state?.cycle) throw Error('任务已切换');
+    if (state?.courseTask && sender.tab && message.type !== 'status' &&
+        (sender.tab.id !== tabId || (state.scope && courseScope(sender.tab.url) !== state.scope)))
+      throw Error('任务或课程已切换');
+    if (message.type === 'clearIssues') {
+      if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html') || !state?.courseTask || state.enabled)
+        throw Error('请停止课程后再清空记录');
+      await writeState(tabId, {...state, issues:[], recoveryLog:[]});
+      return true;
+    }
     if (message.type === 'setSpeed') {
       if (!state?.enabled) throw Error('扩展尚未启动');
       if (state.mode === 'homework') throw Error('作业模式没有视频速度设置');
@@ -372,11 +474,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await writeState(tabId, { ...state, speed });
       return { speed };
     }
-    if (message.type === 'status') return publicState(state);
+    if (message.type === 'status') {
+      if (state?.scope && state.scope !== courseScope(sender.tab?.url || (await chrome.tabs.get(tabId)).url))
+        return {enabled:false,status:'已切换课程，请返回原课程续跑或开始新任务'};
+      return publicState(state);
+    }
     if (message.type === 'stop') {
       cancelOcr(tabId);
       controllers.get(tabId)?.abort();
-      if (state?.enabled) {await writeState(tabId, { ...state, enabled: false, apiKey: '', status: state.examKey ? '已停止；报告已保留' : '已停止' });if(state.examKey) await terminalNotice(tabId,'stopped','用户停止了本次处理');}
+      if (state?.enabled) {
+        const status = state.examKey ? '已停止；报告已保留'
+          : state.mode === 'video' ? '已停止自动操作，如视频仍在播放请手动暂停' : '已停止';
+        await writeState(tabId, pausedState(state, status));
+        if (state.examKey) await terminalNotice(tabId, 'stopped', '用户停止了本次处理');
+      }
       return { enabled: false };
     }
     const fromHomework = isHomeworkUrl(sender.tab?.url);
@@ -384,6 +495,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!fromHomework && !isCourseUrl(sender.tab?.url)) throw Error('请求不是来自学习通课程或作业页面');
     if (state?.enabled && fromHomework !== isHomeworkTask) throw Error('当前任务与页面类型不匹配');
     if (fromHomework && (sender.tab.id !== tabId || sender.frameId !== 0)) throw Error('作业请求必须来自当前作业主页面');
+    if (message.type === 'diagnosePage')
+      return diagnosePage({message,sender,tabId,state,readState,controllers,models});
     if (message.type === 'ocrRecognize') {
       if (sender.tab.id !== tabId || (state?.enabled ? !state.useOcr : message.preview !== true)) throw Error('当前未启用 OCR 或预览');
       if (typeof message.png !== 'string' || message.png.length > 12000000 || !/^[A-Za-z0-9+/]+=*$/.test(message.png)) throw Error('OCR 图片格式异常');
@@ -405,7 +518,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (state.examKey) {
           await writeState(tabId, { ...state, enabled: false, apiKey: '', status: '已停止：' + reason });
           await terminalNotice(tabId, 'error', reason);
-        } else await stopWithNotification(tabId, reason);
+        } else await stopWithNotification(tabId, reason, state.cycle);
         throw error;
       }
     }
@@ -426,10 +539,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!state?.enabled || sender.tab.id !== tabId) return { notified: false };
       const reason = String(message.reason || '未知错误').slice(0, 180);
       if(state.examKey){await writeState(tabId,{...state,enabled:false,apiKey:'',status:'已停止：'+reason});await terminalNotice(tabId,'error',reason);return {notified:true};}
-      return stopWithNotification(tabId, reason);
+      return stopWithNotification(tabId, reason, state.cycle, message.point);
     }
     if (message.type === 'finish') {
-      if (state?.enabled) {await writeState(tabId, { ...state, enabled: false, apiKey: '' });if(state.examKey) await terminalNotice(tabId,'completed','本次填写结束，请查看不确定题报告并自行核对');}
+      if (state?.enabled) {
+        const next = message.review && state.courseTask ? pausedState(state, state.status)
+          : {...state, enabled:false, apiKey:'', checkpoint:null};
+        await writeState(tabId,next);
+        if (state.examKey) await terminalNotice(tabId,'completed','本次填写结束，请查看不确定题报告并自行核对');
+      }
       return { enabled: false };
     }
     if (message.type === 'examReportItems') {
@@ -441,6 +559,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'report') {
       if (state?.enabled) {
         const update = { ...state, status: String(message.status || '').slice(0, 150) };
+        if (state.courseTask && message.point) {
+          update.point = cleanPoint(message.point);
+          if (update.status === '断点已核对，继续当前小节') update.checkpoint = null;
+          if (/^AI 异常诊断 · .*异常，暂停当前步骤/.test(update.status))
+            update.issues = journal(update, '开始诊断 · ' + issueLabel(update.status));
+          if (/^AI 辅助恢复 · .*已验证，继续/.test(update.status))
+            update.issues = journal(update, '已验证恢复');
+        }
+        if (state.recovery && /^AI (异常诊断|诊断|辅助恢复) · /.test(update.status)) {
+          update.recoveryLog = [...(state.recoveryLog || []), update.status].slice(-12);
+        }
         if (isHomeworkTask) {
           for (const key of ['homeworkReview', 'homeworkUnsupported']) {
             if (Array.isArray(message[key])) update[key] = [...new Set(message[key].slice(0, 100)
@@ -452,7 +581,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return { ok: true };
     }
     if (message.type === 'answer') {
-      if (!state?.enabled || !state.apiKey) throw Error('扩展未启动或 Key 已失效');
+      if (!state?.enabled || !state.apiKey || state.mode === 'video') throw Error('扩展未启动或 Key 已失效');
       checkQuestions(message.questions);
       if (message.images?.length && (sender.tab?.id !== tabId || (sender.frameId ?? 0) !== 0))
         throw Error('视觉识别仅限当前任务的主页面');
@@ -471,7 +600,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (inFlight.has(tabId)) throw Error('已有一批题目正在请求');
       inFlight.add(tabId);
       try {
+        if (state.courseTask && state.point && state.requestedUnits?.includes(state.point.unit))
+          throw Error('本节已请求过答案，请手动核对测验完成状态');
         await writeState(tabId, { ...state, attempted: [...state.attempted, signature],
+          ...(state.courseTask && state.point ? {requestedUnits:[...(state.requestedUnits || []),state.point.unit]} : {}),
           ...(isHomeworkTask ? { homeworkRequested: state.homeworkRequested + message.questions.length } : {}),
           status: images.length ? `视觉识别中 · 本批 ${images.length} 张局部图` : isHomeworkTask ? state.status : `正在请求 ${models.resolve(state.engine).model}：${message.questions.length} 道题` });
         const reportRetry = async (status) => {
@@ -511,7 +643,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         result.uncertainIds=[...new Set([...result.uncertainIds,...evidence.filter(e=>!e.sources.length).map(e=>e.id)])];
         result.evidence=evidence;
         const latest = await readState(tabId);
-        if (!latest?.enabled || !latest.attempted.includes(signature)) throw Error('已停止');
+        if (!latest?.enabled || latest.cycle !== state.cycle || !latest.attempted.includes(signature)) throw Error('已停止');
         await writeState(tabId, { ...latest, completed: latest.completed + 1,
           searchHistory: [...(latest.searchHistory||[]), ...evidence.map(e=>({...e, question:message.questions[e.id-1].question, sources:e.sources.map(({content,...s})=>s)}))].slice(-100),
           status: isHomeworkTask ? `已收到 ${result.answers.length} 道作业答案，正在填写` : `已收到 ${result.answers.length} 道答案${result.uncertainIds.length ?
@@ -521,13 +653,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } finally { inFlight.delete(tabId); }
     }
     throw Error('未知操作');
-  })().then((value) => sendResponse({ ok: true, value }), (error) => sendResponse({ ok: false, error: error.message }));
+  };
+  const tab = message.tabId ?? sender.tab?.id;
+  const ordered = ['report','start','stop','finish','runError','setSpeed','clearIssues'].includes(message.type);
+  const result = ordered ? (changes.get(tab) || Promise.resolve()).then(handle) : handle();
+  if (ordered) {
+    const done = result.catch(()=>{}).then(()=>{if (changes.get(tab) === done) changes.delete(tab);});
+    changes.set(tab, done);
+  }
+  result.then((value) => sendResponse({ ok: true, value }), (error) => sendResponse({ ok: false, error: error.message }));
   return true;
 });
 
 chrome.tabs.onUpdated?.addListener(async (tabId, change) => {
   if (change.status !== 'loading') return;
   const state = await readState(tabId);
+  if (state?.courseTask && state.enabled && state.scope && change.url && courseScope(change.url) !== state.scope) {
+    controllers.get(tabId)?.abort();
+    cancelOcr(tabId);
+    await writeState(tabId, pausedState(state,'已停止：课程已切换，请返回原小节继续', true));
+    return;
+  }
   if (state?.mode !== 'homework') return;
   cancelOcr(tabId);
   controllers.get(tabId)?.abort();
@@ -538,6 +684,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   cancelOcr(tabId);
   controllers.get(tabId)?.abort();
   pauseNotices.delete(tabId);
+  chrome.storage.session.remove('recovery_' + tabId);
   chrome.storage.session.remove(keyFor(tabId));
 });
 

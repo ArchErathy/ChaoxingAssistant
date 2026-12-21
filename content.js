@@ -11,15 +11,33 @@
   let stopped = false;
   let state = null;
   let wakePlayback = null;
+  let videoNumber = 0;
+  let resumeVideo = 0;
+  function spot() {
+    try {
+      const section = currentUnitTitle().match(/^\d{1,4}(?:\.\d{1,4}){0,4}/)?.[0] || '';
+      return {unit:currentUnitKey(), section, kind:step(), video:videoNumber};
+    } catch { return null; }
+  }
+  function checkResume(cp) {
+    const here = spot();
+    if (!here?.unit || here.unit !== cp.unit) throw Error('请回到断点所在的小节再继续');
+    if (!cardsReady(activeCardsFrame()) || !here.kind) throw Error('请等待当前板块加载完成');
+    if (cp.kind !== '待识别' && here.kind !== cp.kind) throw Error('请先切回原板块（'+cp.kind+'）');
+    pendingNotice();
+    if (cp.review && (here.kind !== '章节测验' || !quizCompleted()))
+      throw Error('本节已请求过答案，请手动核对并完成测验，看到成绩页后再继续');
+    if (cp.video > 1 && videoTasks().length < cp.video) throw Error('原视频列表尚未加载完整，请核对后再试');
+  }
 
   async function send(type, data = {}) {
-    const response = await chrome.runtime.sendMessage({ type, ...data });
+    const response = await chrome.runtime.sendMessage({ type, cycle:state?.cycle, ...data });
     if (!response?.ok) throw Error(response?.error || '扩展通信失败');
     return response.value;
   }
   async function report(message) {
     console.log('[学习通助手]', message);
-    await send('report', { status: message }).catch(() => {});
+    await send('report', { status: message, point:spot() }).catch(() => {});
   }
   function docs() {
     const documents = new Set([document]);
@@ -99,14 +117,16 @@
       pendingNotice();
       if (unit === currentUnitKey() && step() === kind && cardsReady(activeCardsFrame())) return true;
     }
-    throw Error('未能打开本节的' + kind + '页签');
+    if (kind !== '视频' || unit !== currentUnitKey()) throw Error('未能打开本节的' + kind + '页签');
+    await tryRecovery(recoverable('navigation', '未能打开本节视频页签'), { ready: () => step() === kind });
+    return true;
   }
   async function waitForPage() {
     for (let i = 0; i < 120 && !stopped; i++) {
       if (document.querySelector('#coursetree > ul > li') && step() && cardsReady(activeCardsFrame())) return;
       await sleep(500);
     }
-    throw Error('课程目录或学习步骤加载超时');
+    throw recoverable('load', '课程目录或学习步骤加载超时');
   }
   function quizCompleted() {
     return docs().some((doc) => {
@@ -387,10 +407,18 @@
   async function nextStep() {
     const prior = step();
     const unit = currentUnitKey();
-    const button = docs().map((doc) => {
+    const locateButton = () => docs().map((doc) => {
       const known = doc.querySelector('#prevNextFocusNext, #right1, .nextChapter');
       return visible(known) ? known : findButton(doc, '下一节');
     }).find(Boolean);
+    let button = locateButton();
+    if (!button && prior === '视频' && state?.recovery) {
+      await tryRecovery(recoverable('navigation','没有找到“下一节”按钮'), {
+        ready: () => step() === prior && !!locateButton()
+      });
+      button = locateButton();
+    }
+    if (stopped) return;
     if (!button) throw Error('没有找到“下一节”按钮');
     button.scrollIntoView({ block: 'center' });
     button.click();
@@ -399,14 +427,29 @@
       pendingNotice();
       if ((step() !== prior || currentUnitKey() !== unit) && step() && cardsReady(activeCardsFrame())) return;
     }
-    throw Error('点击“下一节”后页面未切换');
+    if (prior !== '视频') throw Error('点击“下一节”后页面未切换');
+    await tryRecovery(recoverable('navigation', '点击“下一节”后页面未切换'), {
+      ready: () => currentUnitKey() !== unit || step() !== prior
+    });
   }
   const endOfCatalog = new Error('课程目录已到末尾');
   async function nextUnit() {
     const chapter = currentUnitKey();
-    const entries = [...document.querySelectorAll('#coursetree .posCatalog_name[onclick]')];
-    const active = entries.findIndex((el) => el.parentElement?.classList.contains('posCatalog_active'));
-    const current = active >= 0 ? active : entries.findIndex((el) => el.parentElement?.id === `cur${chapter}`);
+    const origin = step();
+    const locate = () => {
+      const entries = [...document.querySelectorAll('#coursetree .posCatalog_name[onclick]')];
+      const active = entries.findIndex(el => el.parentElement?.classList.contains('posCatalog_active'));
+      const current = active >= 0 ? active : entries.findIndex(el => el.parentElement?.id === `cur${chapter}`);
+      return {entries, current};
+    };
+    let {entries, current} = locate();
+    if (current < 0 && state?.recovery && ['视频','资料'].includes(origin)) {
+      await tryRecovery(recoverable('navigation','无法在课程目录中定位当前小节'), {
+        ready: () => locate().current >= 0 && step() === origin
+      });
+      ({entries, current} = locate());
+    }
+    if (stopped) return;
     if (current < 0) throw Error('无法在课程目录中定位当前小节');
     const next = entries[current + 1];
     if (!next) throw endOfCatalog;
@@ -424,7 +467,12 @@
       }
       await sleep(500);
     }
-    throw Error('课程目录切换后未加载下一小节');
+    if (origin === '章节测验' || ![chapter,target].includes(currentUnitKey()))
+      throw Error('课程目录切换后未加载下一小节');
+    await tryRecovery(recoverable('navigation','课程目录切换后未加载下一小节'), {
+      context: () => [chapter,target].includes(currentUnitKey()) ? target : null,
+      ready: () => currentUnitKey() === target && activeCardsFrame()?.getAttribute('src')?.match(/[?&]knowledgeid=(\d+)/)?.[1] === target
+    });
   }
   async function afterVideo() {
     if (await openTab('章节测验')) return;
@@ -439,7 +487,7 @@
       return;
     }
     const frame = activeCardsFrame();
-    if (!cardsReady(frame)) throw Error('资料页尚未加载完成，请稍后再试');
+    if (!cardsReady(frame)) throw recoverable('materials', '资料页尚未加载完成，请稍后再试');
     const jobs = [...frame.contentDocument.querySelectorAll('#pageDiv .ans-job-icon')];
     if (jobs.some(icon => !icon.closest('.ans-job-finished') && icon.getAttribute('aria-label') !== '任务点已完成'))
       throw Error('这份资料带有未完成任务点，请先手动查看');
@@ -685,7 +733,7 @@
       await sleep(500);
     }
     if (finished()) return;
-    if (!video) throw Error('30 秒内未找到视频');
+    if (!video) throw recoverable('player', '30 秒内未找到视频');
     const events = playbackEvents(() => !stopped, finished);
     wakePlayback = events.wake;
     events.bind(video);
@@ -697,6 +745,7 @@
       let startTime = Number(video.currentTime || 0);
       for (let attempt = 0; attempt < 40 && !stopped; attempt++) {
         if (finished()) return;
+        if (state?.recovery && attempt >= 4 && video.error) throw recoverable('player','播放器加载出错');
         const active = locate();
         if (active && active !== video) {
           video = active;
@@ -704,7 +753,7 @@
           configureVideo(video);
           events.bind(video);
         }
-        if (!video.isConnected) throw Error('视频元素已变化，已停止');
+        if (!video.isConnected) throw recoverable('player','视频元素已变化');
         if (video.ended) return;
         if (video.paused) {
           if (attempt % 4 === 0) clickPlayerPlay(video);
@@ -732,7 +781,7 @@
             configureVideo(video);
             events.bind(video);
           }
-          if (!video.isConnected) throw Error('视频元素已变化，已停止');
+          if (!video.isConnected) throw recoverable('player','视频元素已变化');
           if (video.ended) return;
           await events.wait(1000);
           if (!video.paused && progressMoved(video.currentTime, startTime)) {
@@ -742,8 +791,14 @@
         }
       }
       if (stopped) return;
-      if (!started) throw Error(`等待手动播放超时${lastError ? `；底层错误：${lastError}` : ''}`);
-      await report(`视频播放中，目标速度 ${Number(state?.speed || 1)}×`);
+      if (!started) throw recoverable('player',`等待手动播放超时${lastError ? `；底层错误：${lastError}` : ''}`);
+      const showPlaying = () => report(`视频播放中，目标速度 ${Number(state?.speed || 1)}×`);
+      let interrupted = false;
+      const reportInterruption = message => {
+        interrupted = true;
+        return report(message);
+      };
+      await showPlaying();
       let lastObserved = Number(video.currentTime || 0);
       let lastProgressAt = Date.now();
       let lastRecoveryAt = 0;
@@ -767,17 +822,17 @@
           lastProgressAt = Date.now();
           recoveryReported = false;
           softRestarted = false;
-          await report('播放器已切换，重新监测当前视频');
+          await reportInterruption('播放器已切换，重新监测当前视频');
         }
         if (!active) {
           missingSince ||= Date.now();
-          if (Date.now() - missingSince >= 15000) throw Error('15 秒内未找到当前可见播放器，已停止');
+          if (Date.now() - missingSince >= 15000) throw recoverable('player', '15 秒内未找到当前可见播放器，已停止');
           await events.wait(1000);
           continue;
         }
         missingSince = 0;
         if (video.ended) return;
-        if (!video.isConnected) throw Error('视频元素已变化，已停止');
+        if (!video.isConnected) throw recoverable('player','视频元素已变化');
         const now = Date.now();
         lastProgressAt = Math.max(lastProgressAt, events.progressAt);
         // A suspended renderer is an observation gap, not proof of playback failure.
@@ -797,34 +852,41 @@
         }
         const current = Number(video.currentTime || 0);
         if (progressMoved(current, lastObserved)) {
+          const resumed = interrupted && current > lastObserved && !video.paused && !video.seeking;
           lastObserved = current;
           lastProgressAt = now;
           recoveryReported = false;
           softRestarted = false;
+          if (resumed) {
+            interrupted = false;
+            await showPlaying();
+          }
         } else if (!video.paused && now - lastProgressAt >= 7000) {
           if (isBuffering(video, current)) {
             if (now - lastBufferNoticeAt >= 30000) {
               lastBufferNoticeAt = now;
-              await report('视频缓冲不足，等待网络继续加载');
+              await reportInterruption('视频缓冲不足，等待网络继续加载');
             }
           } else if (!softRestarted && now - lastProgressAt >= 20000) {
             softRestarted = true;
             lastRecoveryAt = now;
-            await report('播放器有缓冲但时间未前进，尝试暂停后续播一次');
+            await reportInterruption('播放器有缓冲但时间未前进，尝试暂停后续播一次');
             restartStalledPlayback(video);
           } else if (now - lastRecoveryAt >= 7000) {
             if (!recoveryReported) {
-              await report('播放进度停滞，尝试恢复');
+              await reportInterruption('播放进度停滞，尝试恢复');
               recoveryReported = true;
             }
             lastRecoveryAt = now;
             Promise.resolve(video.play()).catch(() => {});
           }
         }
+        if (state?.recovery && video.error && now - lastProgressAt >= 7000)
+          throw recoverable('player','播放中出现媒体加载错误');
         if (now - lastProgressAt >= 90000 && !isBuffering(video, current)) {
-          throw Error(`当前播放器 90 秒无时间变化（位置 ${current.toFixed(1)} 秒、暂停 ${video.paused ? '是' : '否'}、就绪 ${video.readyState}），已停止`);
+          throw recoverable('player', `当前播放器 90 秒无时间变化（位置 ${current.toFixed(1)} 秒、暂停 ${video.paused ? '是' : '否'}、就绪 ${video.readyState}），已停止`);
         }
-        if (now - lastProgressAt >= 300000) throw Error('播放器缓冲等待已达 5 分钟，已停止');
+        if (now - lastProgressAt >= 300000) throw recoverable('player', '播放器缓冲等待已达 5 分钟，已停止');
         await events.wait(1000);
       }
     } finally {
@@ -832,7 +894,37 @@
       if (wakePlayback === events.wake) wakePlayback = null;
     }
   }
-  async function playSectionVideos(readTasks = videoTasks, play = playVideo) {
+  async function playAtCheckpoint(index = null) {
+    const unit = currentUnitKey();
+    for (let round = 0; !stopped; round++) {
+      try {
+        return await playVideo(index);
+      } catch (error) {
+        if (error.causeCode !== 'player' || stopped) throw error;
+        if (currentUnitKey() !== unit) throw Error('小节已切换，取消异常恢复');
+        if (round >= 2) throw Error('同一视频已恢复两次，停止重复尝试');
+        // Retain the exact task, including the set of previous videos already played.
+        const locate = () => step() === '视频' ? findVideo(index) : null;
+        let observed = locate();
+        let position = observed?.currentTime;
+        await tryRecovery(error, {
+          player: locate, label: index === null ? '当前视频' : `第 ${index+1} 个视频`,
+          ready: () => {
+            if (step() !== '视频') return false;
+            if (index !== null && taskCompleted(videoTasks()[index])) return true;
+            const live = locate();
+            if (!live || live.error) return false;
+            if (observed !== live) {
+              observed = live;
+              position = live.currentTime;
+            }
+            return live.ended || (!live.paused && !live.seeking && live.currentTime > position + 0.1);
+          }
+        });
+      }
+    }
+  }
+  async function playSectionVideos(readTasks = videoTasks, play = playAtCheckpoint) {
     const played = new Set();
     let tasks = readTasks();
     for (let i = 0; !tasks.length && i < 20 && !stopped; i++) {
@@ -845,10 +937,18 @@
     }
     for (let i = 0; i < 100 && !stopped; i++) {
       tasks = readTasks();
-      if (!tasks.length) throw Error('本节视频任务列表消失，已停止');
-      const next = tasks.findIndex((task, index) =>
-        !taskCompleted(task) && !played.has(index));
+      if (!tasks.length) {
+        await tryRecovery(recoverable('player','本节视频任务列表消失'), {
+          ready: () => step() === '视频' && readTasks().length > 0
+        });
+        continue;
+      }
+      const preferred = resumeVideo - 1;
+      resumeVideo = 0;
+      const next = tasks[preferred] && !taskCompleted(tasks[preferred]) ? preferred :
+        tasks.findIndex((task, index) => !taskCompleted(task) && !played.has(index));
       if (next < 0) return played.size;
+      videoNumber = next + 1;
       await report(`本节视频 ${next + 1}/${tasks.length}：准备播放`);
       await play(next);
       if (stopped) return played.size;
@@ -857,92 +957,161 @@
     if (!stopped) throw Error('本节视频超过 100 个，已停止');
     return played.size;
   }
+  const recoverable = (cause, message) => Object.assign(Error(message), {causeCode:cause});
+  async function tryRecovery(error, {ready = () => true, context = currentUnitKey, player, label} = {}) {
+    if (!state?.recovery || !error.causeCode || step() === '章节测验' || stopped) throw error;
+    const topic = label || ({load:'课程加载',layout:'板块识别',navigation:'课程切换',materials:'资料加载',player:'视频列表'})[error.causeCode];
+    const unit = context();
+    if (unit === null) throw Error('课程已切换，未诊断');
+    const permitted = () => !stopped && step() !== '章节测验' && context() === unit;
+    const verified = () => {
+      pendingNotice();
+      return permitted() && ['视频','资料'].includes(step()) && cardsReady(activeCardsFrame()) &&
+        !!document.querySelector('#coursetree > ul > li') && ready();
+    };
+    try {
+      pendingNotice();
+      await report('AI 异常诊断 · '+topic+'异常，暂停当前步骤');
+      if (document.visibilityState === 'hidden') {
+        await report('AI 辅助恢复 · 等待切回课程页，最多 60 秒，后台不截图');
+        const deadline = Date.now()+60000;
+        while (permitted() && document.visibilityState === 'hidden' && Date.now()<deadline) await sleep(500);
+        if (!permitted() || Date.now()>=deadline) throw Error('等待前台超时或课程已切换');
+      }
+      const outcome = await globalThis.courseRecovery.recover({
+        cause:error.causeCode, runId:state.runId, send, report, stopped:()=>!permitted(),
+        context, player, ready:verified
+      });
+      if (!verified()) throw Error('页面状态再次变化');
+      await report('AI 辅助恢复 · '+outcome+'，已验证，继续'+topic);
+      if (!verified()) throw Error('已停止或页面已切换');
+    } catch (issue) {
+      if (!stopped) await report('AI 辅助恢复 · 未恢复，'+issue.message);
+      throw Error(error.message+'。AI 诊断：'+issue.message);
+    }
+  }
   async function run() {
     if (running) return;
     running = true;
     stopped = false;
+    let review = false;
+    videoNumber = resumeVideo = state.checkpoint?.video || 0;
     try {
-      await report('页面脚本已启动，正在识别课程');
-      await waitForPage();
+      await report(state.checkpoint ? '正在核对断点' : '页面脚本已启动，正在识别课程');
+      try { await waitForPage(); } catch (error) { await tryRecovery(error); }
+      if (state.checkpoint && !stopped) {
+        checkResume(state.checkpoint);
+        await report('断点已核对，继续当前小节');
+      }
       for (let transitions = 0; transitions < 200 && !stopped; transitions++) {
-        const current = step();
-        if (current === '资料') {
-          await leaveMaterials();
-        } else if (current === '章节测验') {
-          if (state.mode === 'video') {
-            await report('只刷视频模式：保留测验，进入下一小节');
-            await nextUnit();
-            continue;
-          }
-          if (!quizCompleted()) {
-            await report('正在识别章节测验');
-            const questions = await waitForQuestions();
-            if (questions) {
-              let payload = questions.map((q, i) => ({ id: i + 1, type: q.kind, question: q.question,
-                ...(q.kind === '填空题' ? { blankCount: q.blanks.length } : {}),
-                options: q.options.map(({ letter, text }) => ({ letter, text })) }));
-              const chapter = currentUnitKey();
-              const signature = `${chapter}:${digest(JSON.stringify(payload))}`;
-              await report('正在识题');
-              const recognized = await globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
-                png => send('ocrRecognize', { png }), () => stopped, state);
-              payload = recognized.payload;
-              await report(recognized.images.length ? `识题完成，附带 ${recognized.images.length} 张局部图` : '识题完成，正在请求模型');
-              if (stopped) return;
-              if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
-              const result = await send('answer', { questions: payload, images: recognized.images, signature,
-                chapterTitle: currentUnitTitle() });
-              await applyAnswers(questions, result.answers);
-              const uncertain = result.uncertainIds?.length ? `；第 ${result.uncertainIds.join('、')} 题识别不确定` : '';
-              await report(`已填写 ${questions.length} 道答案${uncertain}${result.autoSubmit ? '，准备提交' : '，请人工核对后提交'}`);
-              if (!result.autoSubmit) return;
-              await submitQuiz(questions);
-              await report('章节测验已完成');
+        try {
+          const current = step();
+          if (transitions > 0) videoNumber = resumeVideo = 0;
+          await report('正在检查' + (current || '当前板块'));
+          if (stopped) return;
+          if (current === '资料') {
+            await leaveMaterials();
+          } else if (current === '章节测验') {
+            if (state.mode === 'video') {
+              await report('只刷视频模式：保留测验，进入下一小节');
+              await nextUnit();
+              continue;
             }
-          } else await report('当前测验已完成');
-          if (state.mode !== 'course') return;
-          if (courseTabs().some(t => tabKind(t.label) === '资料')) await nextUnit();
-          else await nextStep();
-        } else if (current === '视频') {
-          if (state.mode === 'quiz') {
-            await report('仅测验模式：请打开“章节测验”页签');
-            return;
-          }
-          if (state.mode === 'video') {
-            const skipped = await skipCompletedVideos();
+            if (!quizCompleted()) {
+              if (state.requestedUnits?.includes(currentUnitKey())) throw Error('本节已请求过答案，请手动核对测验完成状态');
+              await report('正在识别章节测验');
+              const questions = await waitForQuestions();
+              if (questions) {
+                if (state.checkpoint?.unit === currentUnitKey() && questions.some(q =>
+                  q.options.some(option => selected(option) === true) || q.blanks?.some(blankValue) ||
+                  (q.textField && ChaoxingTextAnswer.value(q.textField)))) {
+                  throw Error('检测到已有填写内容，请手动核对本节，完成后从成绩页继续');
+                }
+                let payload = questions.map((q, i) => ({ id: i + 1, type: q.kind, question: q.question,
+                  ...(q.kind === '填空题' ? { blankCount: q.blanks.length } : {}),
+                  options: q.options.map(({ letter, text }) => ({ letter, text })) }));
+                const chapter = currentUnitKey();
+                const signature = `${chapter}:${digest(JSON.stringify(payload))}`;
+                await report('正在识题');
+                const recognized = await globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
+                  png => send('ocrRecognize', { png }), () => stopped, state);
+                payload = recognized.payload;
+                await report(recognized.images.length ? `识题完成，附带 ${recognized.images.length} 张局部图` : '识题完成，正在请求模型');
+                if (stopped) return;
+                if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
+                const result = await send('answer', { questions: payload, images: recognized.images, signature,
+                  chapterTitle: currentUnitTitle() });
+                if (stopped || currentUnitKey() !== chapter) throw Error('课程已切换或任务已停止');
+                await applyAnswers(questions, result.answers);
+                const uncertain = result.uncertainIds?.length ? `；第 ${result.uncertainIds.join('、')} 题识别不确定` : '';
+                await report(`已填写 ${questions.length} 道答案${uncertain}${result.autoSubmit ? '，准备提交' : '，请人工核对后提交'}`);
+                if (!result.autoSubmit) { review = true; return; }
+                if (stopped || currentUnitKey() !== chapter) throw Error('课程已切换或任务已停止');
+                await submitQuiz(questions);
+                await report('章节测验已完成');
+              }
+            } else await report('当前测验已完成');
+            if (state.mode !== 'course') return;
+            if (courseTabs().some(t => tabKind(t.label) === '资料')) await nextUnit();
+            else await nextStep();
+          } else if (current === '视频') {
+            if (state.mode === 'quiz') {
+              await report('仅测验模式：请打开“章节测验”页签');
+              return;
+            }
+            if (state.mode === 'video') {
+              const skipped = await skipCompletedVideos();
+              if (stopped) break;
+              if (skipped) await report(`连续跳过 ${skipped} 节已完成视频，正在检查下一项`);
+              if (step() !== '视频') continue;
+            } else if (await completedVideoFlag()) {
+              await report('当前视频任务点已完成，跳过重播');
+              await afterVideo();
+              continue;
+            }
+            const played = await playSectionVideos();
             if (stopped) break;
-            if (skipped) await report(`连续跳过 ${skipped} 节已完成视频，正在检查下一项`);
-            if (step() !== '视频') continue;
-          } else if (await completedVideoFlag()) {
-            await report('当前视频任务点已完成，跳过重播');
+            if (state.mode === 'video') {
+              await report(played ? `本节 ${played} 个待看视频已结束，进入下一小节` :
+                '当前视频任务点已完成，进入下一小节');
+              await nextUnit();
+              continue;
+            }
+            await report(played ? `本节 ${played} 个待看视频已结束，正在打开本节测验` :
+              '当前视频任务点已完成，正在打开本节测验');
             await afterVideo();
-            continue;
-          }
-          const played = await playSectionVideos();
-          if (stopped) break;
-          if (state.mode === 'video') {
-            await report(played ? `本节 ${played} 个待看视频已结束，进入下一小节` :
-              '当前视频任务点已完成，进入下一小节');
-            await nextUnit();
-            continue;
-          }
-          await report(played ? `本节 ${played} 个待看视频已结束，正在打开本节测验` :
-            '当前视频任务点已完成，正在打开本节测验');
-          await afterVideo();
-        } else throw Error('当前板块无法识别，请手动确认内容后继续');
+          } else throw recoverable('layout', '当前板块无法识别，请手动确认内容后继续');
+        } catch (error) { await tryRecovery(error); }
       }
       if (!stopped) throw Error('已达到 200 次学习步骤切换上限');
     } catch (error) {
       if (!stopped && error === endOfCatalog) await report('已到目录末尾，本次运行结束');
-      else if (!stopped) await send('runError', { reason: error.message }).catch(() => report(`已停止：${error.message}`));
+      else if (!stopped) {
+        await send('runError', { reason: error.message, point:spot() }).catch(() => report(`已停止：${error.message}`));
+      }
     } finally {
+      if (!stopped) await send('finish', { review }).catch(() => {});
       running = false;
-      if (!stopped) await send('finish').catch(() => {});
     }
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.type === 'inspectCourseFrame') {
+      try {
+        if (running || step() === '章节测验') throw Error('请先停止任务并切回视频页');
+        sendResponse(globalThis.courseRecovery.previewFrame());
+      } catch (error) { sendResponse({ error: error.message }); }
+      return;
+    }
+    if (message.type === 'checkResume') {
+      try {
+        if (running || previewingOcr) throw Error('上一轮仍在退出，请稍后重试');
+        checkResume(message.checkpoint);
+        sendResponse({ok:true});
+      } catch (error) { sendResponse({ok:false,error:error.message}); }
+      return;
+    }
     if (message.type === 'courseReady') {
-      sendResponse({ ok: typeof globalThis.__chaoxingLocalOCR?.prepareBatch === 'function' });
+      sendResponse({ ok: typeof globalThis.__chaoxingLocalOCR?.prepareBatch === 'function', recoveryReady: !!globalThis.courseRecovery });
       return;
     }
     if (message.type === 'previewOcr') {
@@ -967,7 +1136,11 @@
         sendResponse({ ok: false, error: '上一轮仍在退出，请稍后重试' });
         return;
       }
-      state = { mode: message.mode, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false, vision: message.vision === true };
+      if (message.checkpoint) {
+        try { checkResume(message.checkpoint); }
+        catch (error) { sendResponse({ok:false,error:error.message}); return; }
+      }
+      state = { mode: message.mode, cycle:message.cycle, checkpoint:message.checkpoint, requestedUnits:message.requestedUnits, recovery:message.recovery === true, runId:message.runId, speed: message.speed || 1, mute: message.mute !== false, useOcr: message.useOcr !== false, vision: message.vision === true };
       stopped = false;
       run();
       sendResponse({ ok: true });
@@ -986,6 +1159,6 @@
     }
   });
   send('status').then((value) => {
-    if (value.enabled) { state = value; run(); }
+    if (value.enabled && !state && !running && !stopped) { state = value; run(); }
   }).catch(() => {});
 })();
