@@ -13,6 +13,8 @@ function updateReviewControls(running = false) {
   if (!canRecover) $('recovery').checked = false;
   $('recovery').disabled = running || startBusy || previewBusy;
   $('recovery-note').hidden = !$('recovery').checked;
+  $('diagnosis-tools').hidden = !$('recovery').checked || running;
+  $('diagnose-once').disabled = running || startBusy || previewBusy || tabId === null;
   $('key-block').hidden = videoOnly && !$('recovery').checked;
   const quiz = $('mode').value === 'quiz';
   $('speed-field').hidden = quiz;
@@ -129,6 +131,33 @@ async function init() {
   await refresh(true);
   setInterval(refresh, 1500);
 }
+let diagnosisNonce = null;
+chrome.runtime.onMessage?.addListener((request, sender, reply) => {
+  if (request.type !== 'checkDiagnosisFocus' || !diagnosisNonce || sender.tab ||
+      request.nonce !== diagnosisNonce || request.tabId !== tabId) return;
+  reply({focused: document.hasFocus() && document.visibilityState === 'visible'});
+});
+$('diagnose-once').addEventListener('click', async () => {
+  if (tabId === null || startBusy || previewBusy || !$('recovery').checked || !$('stop').disabled) return;
+  const output = $('diagnosis-result');
+  previewBusy = true;
+  $('start').disabled = true;
+  $('mode').disabled = true;
+  const begin = performance.now();
+  try {
+    const {key, engine, target} = modelPanel.selection();
+    if (!target.ds || target.model !== 'deepseek-flash' || !key) {
+      $('model-settings').open = true;
+      throw Error('请选择 DeepSeek Flash 并填写 Key');
+    }
+    updateReviewControls();
+    output.textContent = '正在诊断，请保持面板打开…';
+    diagnosisNonce = crypto.randomUUID();
+    const result = await message('previewDiagnosis', {apiKey:key, engine, nonce:diagnosisNonce});
+    output.textContent = [result.label, result.section, result.time, result.popupFocus ? '弹窗前台' : '', ((performance.now()-begin)/1000).toFixed(1)+' 秒'].filter(Boolean).join(' · ');
+  } catch (error) { output.textContent = error.message; }
+  finally { diagnosisNonce = null; previewBusy = false; await refresh(); }
+});
 $('start').addEventListener('click', async () => {
   if (tabId === null || startBusy || previewBusy) return;
   $('error').textContent = '';

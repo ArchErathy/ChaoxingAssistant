@@ -20,7 +20,11 @@ const chrome={
   }},
   windows:{async get(){return {focused:true,state:'normal'};},onFocusChanged:event()},
   notifications:{onClicked:event()},
-  tabs:{async get(){return tab;},onActivated:event(),onUpdated:event(),onRemoved:event(),
+  tabs:{async get(){return tab;},
+    async sendMessage(id,msg,opts) {
+      assert.equal(id,7); assert.equal(msg.type,'inspectCourseFrame'); assert.equal(opts.frameId,0);
+      return {size:[1600,900],masks:[[0,0,10,20]]};
+    },onActivated:event(),onUpdated:event(),onRemoved:event(),
     async captureVisibleTab(id){assert.equal(id,3);shots++; if(changeDuringShot)tab.active=false;return 'data:image/jpeg;base64,YWJj';}}
 };
 const response=(action,kind='network')=>({finish_reason:'stop',message:{content:JSON.stringify({kind,action})}});
@@ -33,6 +37,10 @@ async function request(url,options) {
   assert.equal(body.model,'deepseek-flash');
   assert.equal(options.body.includes('chapterId'),false);
   assert.ok(body.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,'));
+  if (body.messages[0].content.includes('仅观察课程截图')) {
+    assert.deepEqual(JSON.parse(body.messages[1].content[0].text),{cause:'preview',actions:['wait','manual']});
+    return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(previewReply)}}]})};
+  }
   if(pause) await pause;
   return {ok:true,json:async()=>({choices:[response('retry')]})};
 }
@@ -88,4 +96,34 @@ resume();
 assert.equal((await pending).ok,false);
 assert.equal(events.size,baseline);
 assert.equal(store.get('tab_7').apiKey,'');
+const preview = {type:'previewDiagnosis',tabId:7,apiKey:'preview-only'};
+const budgetBefore = store.get('recovery_7');
+const shotsBefore = shots;
+assert.equal((await sent(preview)).ok,false);
+assert.equal((await sent({...preview,engine:{provider:'qwen'}},panel)).ok,false);
+assert.equal((await sent({...preview,apiKey:''},panel)).ok,false);
+assert.equal(shots,shotsBefore);
+let previewReply={kind:'paused',section:'3.2',time:'0:12 / 5:04'};
+const observed = await sent(preview,panel);
+assert.equal(observed.value?.label,'视频已暂停',observed.error);
+assert.equal(observed.value.time,'0:12/5:04');
+assert.equal(observed.value.section,'3.2');
+assert.equal(shots,shotsBefore+1);
+assert.equal(calls,12);
+assert.equal(store.get('recovery_7'),budgetBefore);
+assert(!JSON.stringify([...store]).includes('preview-only'));
+chrome.windows.get=async()=>({focused:false,state:'normal'});
+chrome.windows.getLastFocused=async()=>({id:3});
+chrome.runtime.sendMessage=async()=>({focused:false});
+assert.equal((await sent({...preview,nonce:'test'},panel)).ok,false);
+assert.equal(shots,shotsBefore+1);
+chrome.runtime.sendMessage=async()=>({focused:true});
+assert.equal((await sent({...preview,nonce:'test'},panel)).value.popupFocus,true);
+chrome.windows.getLastFocused=async()=>({id:4});
+assert.equal((await sent({...preview,nonce:'test'},panel)).ok,false);
+chrome.windows.get=async()=>({focused:true,state:'normal'});
+previewReply.action='retry';
+assert.equal((await sent(preview,panel)).ok,false);
+assert.equal(events.size,baseline);
+console.log('PASS: preview asks once, no actions, no saved key, independent budget');
 console.log('PASS: opt-in, Flash only, sender, screenshot guards, masks, budget, stale/invalid responses, stop, cleanup');

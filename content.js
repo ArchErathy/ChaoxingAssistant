@@ -743,7 +743,13 @@
       }
       if (stopped) return;
       if (!started) throw Error(`等待手动播放超时${lastError ? `；底层错误：${lastError}` : ''}`);
-      await report(`视频播放中，目标速度 ${Number(state?.speed || 1)}×`);
+      const showPlaying = () => report(`视频播放中，目标速度 ${Number(state?.speed || 1)}×`);
+      let interrupted = false;
+      const reportInterruption = message => {
+        interrupted = true;
+        return report(message);
+      };
+      await showPlaying();
       let lastObserved = Number(video.currentTime || 0);
       let lastProgressAt = Date.now();
       let lastRecoveryAt = 0;
@@ -767,7 +773,7 @@
           lastProgressAt = Date.now();
           recoveryReported = false;
           softRestarted = false;
-          await report('播放器已切换，重新监测当前视频');
+          await reportInterruption('播放器已切换，重新监测当前视频');
         }
         if (!active) {
           missingSince ||= Date.now();
@@ -797,24 +803,29 @@
         }
         const current = Number(video.currentTime || 0);
         if (progressMoved(current, lastObserved)) {
+          const resumed = interrupted && current > lastObserved && !video.paused && !video.seeking;
           lastObserved = current;
           lastProgressAt = now;
           recoveryReported = false;
           softRestarted = false;
+          if (resumed) {
+            interrupted = false;
+            await showPlaying();
+          }
         } else if (!video.paused && now - lastProgressAt >= 7000) {
           if (isBuffering(video, current)) {
             if (now - lastBufferNoticeAt >= 30000) {
               lastBufferNoticeAt = now;
-              await report('视频缓冲不足，等待网络继续加载');
+              await reportInterruption('视频缓冲不足，等待网络继续加载');
             }
           } else if (!softRestarted && now - lastProgressAt >= 20000) {
             softRestarted = true;
             lastRecoveryAt = now;
-            await report('播放器有缓冲但时间未前进，尝试暂停后续播一次');
+            await reportInterruption('播放器有缓冲但时间未前进，尝试暂停后续播一次');
             restartStalledPlayback(video);
           } else if (now - lastRecoveryAt >= 7000) {
             if (!recoveryReported) {
-              await report('播放进度停滞，尝试恢复');
+              await reportInterruption('播放进度停滞，尝试恢复');
               recoveryReported = true;
             }
             lastRecoveryAt = now;
@@ -965,6 +976,13 @@
     }
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.type === 'inspectCourseFrame') {
+      try {
+        if (running || step() === '章节测验') throw Error('请先停止任务并切回视频页');
+        sendResponse(globalThis.courseRecovery.previewFrame());
+      } catch (error) { sendResponse({ error: error.message }); }
+      return;
+    }
     if (message.type === 'courseReady') {
       sendResponse({ ok: typeof globalThis.__chaoxingLocalOCR?.prepareBatch === 'function', recoveryReady: !!globalThis.courseRecovery });
       return;

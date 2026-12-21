@@ -231,6 +231,7 @@ assert.equal((await send({type:'playbackPaused'},noticeSender)).value.notified,t
 assert.equal((await send({type:'playbackPaused'},noticeSender)).value.notified,false);
 assert.equal(notices.length,1);
 await send({type:'stop',tabId:88});
+assert.match(state.get('tab_88').status, /手动暂停/);
 assert.equal((await send({type:'playbackPaused'},noticeSender)).value.notified,false);
 assert.equal((await send({type:'playbackPaused'},{tab:{id:88,url:'https://example.com'}})).ok,false);
 console.log('通过：通知创建、限频、停止后不通知、来源校验');
@@ -296,6 +297,36 @@ assert.equal(resumeClicks, 1, '播放期间暂停时应在下一次检查恢复'
 assert.equal(win.__test.progressMoved(20, 100), true, '回退后继续播放也应算进度');
 assert.equal(win.__test.progressMoved(100.01, 100), false);
 assert.equal(win.__test.findVideo(), activeVideo, '监测应选当前可见课程框架中的视频');
+// A real player can start, briefly buffer, and continue without firing a new play event.
+{
+  const savedVideo = activeVideo;
+  const playbackWindow = {};
+  const messages = [];
+  let clock = 100000;
+  let tick = 0;
+  activeVideo = visibleElement({
+    readyState: 4, paused: false, currentTime: 0, closest: () => null,
+    get ended() { return tick >= 7; }
+  });
+  runInNewContext(content, {
+    window: playbackWindow, document, chrome, URL, location: { href: url },
+    console: { log: (_, message) => messages.push([tick, message]) },
+    Date: { now: () => clock },
+    setTimeout: fn => setTimeout(() => {
+      tick++;
+      clock += tick === 2 ? 8000 : 1000;
+      activeVideo.seeking = tick === 3;
+      if (tick !== 2) activeVideo.currentTime++;
+      fn();
+    }, 0), clearTimeout
+  });
+  await playbackWindow.__test.playVideo();
+  activeVideo = savedVideo;
+  assert.deepEqual(messages, [
+    [0, '正在等待播放器就绪'], [1, '视频播放中，目标速度 1×'],
+    [2, '视频缓冲不足，等待网络继续加载'], [4, '视频播放中，目标速度 1×']
+  ], '恢复后应清除过期的缓冲提示，连续播放时不重复上报');
+}
 const speedVideo = { playbackRate: 1 };
 win.__test.applySpeed(speedVideo, 1.5);
 assert.equal(speedVideo.playbackRate, 1.5, '所选倍速应应用到播放器');

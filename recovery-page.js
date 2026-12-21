@@ -92,5 +92,10 @@ globalThis.courseRecovery = (() => {
     }
     throw Error('诊断到达次数或时间上限，未恢复');
   }
-  return {recover};
+  function previewFrame() {
+    if (document.visibilityState !== 'visible') throw Error('请在前台打开课程视频');
+    const {size, masks} = inspect();
+    return {size, masks};
+  }
+  return {recover, previewFrame};
 })();

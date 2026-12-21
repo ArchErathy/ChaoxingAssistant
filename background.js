@@ -51,7 +51,7 @@ function cancelOcr(tabId) {
 }
 
 import './models.js';
-import { recoveryPage, diagnosePage } from './recovery-worker.mjs';
+import { recoveryPage, diagnosePage, previewDiagnosis } from './recovery-worker.mjs';
 const models = globalThis.assistantModels;
 const controllers = new Map();
 const inFlight = new Set();
@@ -320,6 +320,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(!/^[a-f0-9]{64}$/.test(reportKey))throw Error('考试标识无效');
       const k='examReport:'+reportKey;return (await chrome.storage.local.get(k))[k]||null;
     }
+    if (message.type === 'previewDiagnosis') {
+      if (sender.tab || sender.url !== chrome.runtime.getURL('popup.html'))
+        throw Error('仅允许从课程面板发起单次诊断');
+      return previewDiagnosis({message, tabId, readState, controllers, models});
+    }
     if (message.type === 'start') {
       const tab = await chrome.tabs.get(tabId);
       const isHomework = isHomeworkUrl(tab.url);
@@ -382,7 +387,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'stop') {
       cancelOcr(tabId);
       controllers.get(tabId)?.abort();
-      if (state?.enabled) {await writeState(tabId, { ...state, enabled: false, apiKey: '', status: state.examKey ? '已停止；报告已保留' : '已停止' });if(state.examKey) await terminalNotice(tabId,'stopped','用户停止了本次处理');}
+      if (state?.enabled) {
+        const status = state.examKey ? '已停止；报告已保留'
+          : state.mode === 'video' ? '已停止自动操作，如视频仍在播放请手动暂停' : '已停止';
+        await writeState(tabId, { ...state, enabled: false, apiKey: '', status });
+        if (state.examKey) await terminalNotice(tabId, 'stopped', '用户停止了本次处理');
+      }
       return { enabled: false };
     }
     const fromHomework = isHomeworkUrl(sender.tab?.url);
