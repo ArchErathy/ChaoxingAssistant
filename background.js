@@ -144,6 +144,8 @@ function cleanPoint(p) {
 function issueLabel(reason) {
   return [
     [/仍有任务|未完成任务|人工确认|验证或确认/, '需要人工确认'],
+    [/局部图超过|张局部图，超过|超过 6 批视觉/, '视觉识题超限'],
+    [/视觉识题 .*批/, '视觉分批请求失败'],
     [/OCR|漏读|补识/, 'OCR 识别失败'],
     [/提交|成绩页/, '提交结果待核对'],
     [/编辑器|同步|填写|答案无法核对/, '填写或同步失败'],
@@ -277,9 +279,12 @@ function visionContent(text, questions, images) {
   return parts.length === 1 ? text : parts;
 }
 
+const batchImages = 12, batchBytes = 8 * 1024 * 1024;
 function validateImages(images, state, questions) {
   if (images === undefined) return [];
-  if (!Array.isArray(images) || images.length > 12) throw Error('每批最多 12 张题图，请分批处理');
+  if (!Array.isArray(images)) throw Error('题图列表异常');
+  if (images.length > (state.courseTask ? 72 : batchImages))
+    throw Error(state.courseTask ? '本测验局部图超过 72 张，请检查本地 OCR' : '每批最多 12 张题图，请分批处理');
   if (!images.length) return [];
   const target = models.resolve(state.engine);
   if (state.vision !== true || !target.ds || target.model !== 'deepseek-flash' || state.mode === 'video')
@@ -289,10 +294,38 @@ function validateImages(images, state, questions) {
     const q = questions.find(q => q.id === id);
     if (!q || (letter !== undefined && !q.options?.some(o => o.letter === letter)) ||
         (line !== undefined && (!Number.isInteger(line) || line < 1 || line > 500))) throw Error('题图与题号或选项不匹配');
-    if (typeof data !== 'string' || (bytes += data.length) > 8 * 1024 * 1024 ||
-        !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(data)) throw Error('题图格式异常或整批超过 8 MiB');
+    if (typeof data !== 'string') throw Error('题图格式异常');
+    bytes += data.length;
+    if (bytes > (state.courseTask ? 24 * 1024 * 1024 : batchBytes))
+      throw Error(state.courseTask ? '本测验局部图超过 24 MiB，请检查本地 OCR' : '本批题图超过 8 MiB');
+    if (!/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(data)) throw Error('题图格式异常');
     return { id, letter, data, line };
   });
+}
+
+// Plan the whole quiz before recording an attempt or making a paid request.
+// Keep the original IDs, including when OCR lines and embedded figures arrived out of order.
+function planQuizBatches(questions, images) {
+  const batches = [];
+  let batch, size = 0;
+  for (const question of questions) {
+    const attached = images.filter(image => image.id === question.id);
+    const bytes = attached.reduce((sum, image) => sum + image.data.length, 0);
+    if (attached.length > batchImages || bytes > batchBytes) {
+      const reason = attached.length > batchImages ? '有 ' + attached.length + ' 张局部图，超过 12 张' : '局部图超过 8 MiB';
+      throw Error('第 ' + question.id + ' 题' + reason + '，请检查本地 OCR 或手动核对');
+    }
+    if (!batch || batch.images.length + attached.length > batchImages || size + bytes > batchBytes) {
+      if (batches.length >= 6) throw Error('本测验需超过 6 批视觉请求，请检查本地 OCR 或手动核对');
+      batch = { questions: [], images: [] };
+      batches.push(batch);
+      size = 0;
+    }
+    batch.questions.push(question);
+    batch.images.push(...attached);
+    size += bytes;
+  }
+  return batches;
 }
 
 async function requestModel({ apiKey, engine, images }, questions, context, tabId, maxTokens, evidence = []) {
@@ -586,6 +619,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.images?.length && (sender.tab?.id !== tabId || (sender.frameId ?? 0) !== 0))
         throw Error('视觉识别仅限当前任务的主页面');
       const images = validateImages(message.images, state, message.questions);
+      const batches = state.courseTask && images.length
+        ? planQuizBatches(message.questions, images) : [{ questions: message.questions, images }];
       const session = { apiKey: state.apiKey, engine: state.engine, images };
       const context = typeof message.chapterTitle === 'string' ? message.chapterTitle.trim().slice(0, 120) : '';
       const signature = String(message.signature || '');
@@ -605,17 +640,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await writeState(tabId, { ...state, attempted: [...state.attempted, signature],
           ...(state.courseTask && state.point ? {requestedUnits:[...(state.requestedUnits || []),state.point.unit]} : {}),
           ...(isHomeworkTask ? { homeworkRequested: state.homeworkRequested + message.questions.length } : {}),
-          status: images.length ? `视觉识别中 · 本批 ${images.length} 张局部图` : isHomeworkTask ? state.status : `正在请求 ${models.resolve(state.engine).model}：${message.questions.length} 道题` });
+          status: batches.length > 1 ? '视觉识题 · 共 ' + batches.length + ' 批' : images.length ? `视觉识别中 · 本批 ${images.length} 张局部图` : isHomeworkTask ? state.status : `正在请求 ${models.resolve(state.engine).model}：${message.questions.length} 道题` });
         const reportRetry = async (status) => {
           const current = await readState(tabId);
-          if (!current?.enabled || !current.attempted.includes(signature)) throw Error('已停止');
+          if (!current?.enabled || current.cycle !== state.cycle || !current.attempted.includes(signature)) throw Error('已停止');
           await writeState(tabId, { ...current, status });
         };
-        let result = await askModel(session, message.questions, context, tabId, reportRetry);
         const active = async () => {
           const current = await readState(tabId);
-          return !!current?.enabled && current.attempted.includes(signature);
+          return !!current?.enabled && current.cycle === state.cycle && current.attempted.includes(signature);
         };
+        let result = { answers: [], uncertainIds: [] };
+        for (const [index, batch] of batches.entries()) {
+          const label = batches.length > 1 ? '视觉识题 ' + (index + 1) + '/' + batches.length + ' 批 · ' : '';
+          if (label) await reportRetry(label + batch.questions.length + ' 题，' + batch.images.length + ' 张局部图');
+          if (!await active()) throw Error('已停止');
+          try {
+            const part = await askModel({ ...session, images:batch.images }, batch.questions, context, tabId,
+              status => reportRetry(label + status));
+            result.answers.push(...part.answers);
+            result.uncertainIds.push(...part.uncertainIds);
+          } catch (error) {
+            if (!label || !await active()) throw error;
+            throw Error(label + error.message + '。整份未填写，已请求批次可能计费');
+          }
+        }
         if(!await active()) throw Error('已停止');
         const searchMode = !models.resolve(state.engine).ds ? 'off' : state.examKey ? state.searchMode || 'auto' : isHomeworkTask ? state.searchMode || 'off' : 'off';
         const evidence = await collectEvidence(message.questions, result.uncertainIds, searchMode, async(query,timeout)=>{

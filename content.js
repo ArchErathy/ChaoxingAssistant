@@ -1034,14 +1034,16 @@
                 const signature = `${chapter}:${digest(JSON.stringify(payload))}`;
                 await report('正在识题');
                 const recognized = await globalThis.__chaoxingLocalOCR.prepareBatch(questions, payload,
-                  png => send('ocrRecognize', { png }), () => stopped, state);
+                  png => send('ocrRecognize', { png }), () => stopped, { ...state, chapterQuiz: true });
                 payload = recognized.payload;
                 await report(recognized.images.length ? `识题完成，附带 ${recognized.images.length} 张局部图` : '识题完成，正在请求模型');
                 if (stopped) return;
-                if (questions.some(q => !q.card.isConnected || q.options.some(o => !o.element.isConnected))) throw Error('识题期间页面已变化，请重新开始');
+                const changed = () => currentUnitKey() !== chapter || questions.some(q =>
+                  !q.card.isConnected || q.options.some(o => !o.element.isConnected));
+                if (changed()) throw Error('识题期间页面已变化，请重新开始');
                 const result = await send('answer', { questions: payload, images: recognized.images, signature,
                   chapterTitle: currentUnitTitle() });
-                if (stopped || currentUnitKey() !== chapter) throw Error('课程已切换或任务已停止');
+                if (stopped || changed()) throw Error('测验已切换或任务已停止，未填写');
                 await applyAnswers(questions, result.answers);
                 const uncertain = result.uncertainIds?.length ? `；第 ${result.uncertainIds.join('、')} 题识别不确定` : '';
                 await report(`已填写 ${questions.length} 道答案${uncertain}${result.autoSubmit ? '，准备提交' : '，请人工核对后提交'}`);

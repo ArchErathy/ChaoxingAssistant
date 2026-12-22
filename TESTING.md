@@ -1,5 +1,9 @@
 # 版本验证说明
 
+## 0.8.2 章节测验视觉分批
+
+沿用下方回归测试，再运行 `node tests/quiz-images.cjs chrome` 和 `node tests/quiz-images.cjs msedge`。离线验证 15 张图、按体积分批、题号与不确定标记、超限预检、失败和停止、整份计数及防重复请求。
+
 ## 0.8.1 正式版
 
 在 Node.js 24 运行 `node verify.mjs` 和 `node verify-recovery.mjs`。使用可解析到 Playwright 的开发环境，在 Chrome 和 Edge 分别运行下列离线场景。普通用户无需安装 Node.js 或 Playwright。

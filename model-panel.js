@@ -25,7 +25,8 @@ globalThis.modelPanel = (() => {
     el('model-name').textContent = provider.value === 'deepseek' ? model.selectedOptions[0].text : providers[provider.value].label;
     if (!eligible()) vision.checked = false;
     vision.disabled = !eligible() || busy || locked;
-    el('vision-note').textContent = eligible() ? '本次题图和 OCR 漏读行发给 Flash，按量计费。' : '切换到 DeepSeek Flash 可用。';
+    const quizNote = el('quiz-limit') && el('mode')?.value !== 'homework' ? '章节测验最多分 6 批，可能增加费用。' : '';
+    el('vision-note').textContent = eligible() ? '题图和 OCR 漏读行发给 Flash，按量计费。' + quizNote : '切换到 DeepSeek Flash 可用。';
   }
   const controls = [provider, model, custom, input, remember, el('save-key'), el('clear-key')].filter(Boolean);
   let lastRun = false;

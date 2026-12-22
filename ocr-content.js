@@ -11,16 +11,30 @@
   function isEncrypted(element) {
     return /font-cxsecret/i.test(element.ownerDocument.defaultView.getComputedStyle(element).fontFamily);
   }
+  // The question wrapper can use a normal font even when its inner text uses
+  // a replacement font. Keep the complete stem, but draw with the text node's font.
+  function fieldFont(root, text) {
+    if (isEncrypted(root)) return root;
+    const scan = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const content = clean(text);
+    for (let node = scan.nextNode(); node; node = scan.nextNode()) {
+      const el = node.parentElement;
+      const part = clean(node.textContent);
+      if (!el || !part || !content.includes(part) || !el.getClientRects().length) continue;
+      if (isEncrypted(el) && el.ownerDocument.defaultView.getComputedStyle(el).visibility === 'visible') return el;
+    }
+    return null;
+  }
   function collectFields(questions, payload) {
     const fields = [];
     questions.forEach((q, i) => {
       const number = q.number ?? i + 1;
-      const title = sourceFor(q);
-      if (isEncrypted(title)) fields.push({ key: `q${i}`, location: `第 ${number} 题题干`, text: payload[i].question, element: title });
+      const title = fieldFont(sourceFor(q), payload[i].question);
+      if (title) fields.push({ key: `q${i}`, location: `第 ${number} 题题干`, text: payload[i].question, element: title });
       q.options.forEach((option, j) => {
-        const element = sourceFor(q, option);
         const { letter, text } = payload[i].options[j];
-        if (isEncrypted(element)) fields.push({ key: `o${i}_${j}`, location: `第 ${number} 题 ${letter} 选项`, text, element });
+        const element = fieldFont(sourceFor(q, option), text);
+        if (element) fields.push({ key: `o${i}_${j}`, location: `第 ${number} 题 ${letter} 选项`, text, element });
       });
     });
     return fields;
@@ -306,12 +320,18 @@
     }
   }
 
-  async function prepareBatch(questions, payload, recognize, cancelled, { useOcr = true, vision = false, preview = false } = {}) {
+  async function prepareBatch(questions, payload, recognize, cancelled, { useOcr = true, vision = false, preview = false, chapterQuiz = false } = {}) {
     const images = [], pending = [];
     let size = 0;
     const add = image => {
-      if (images.length >= 12 || (size += image.data.length) > 8 * 1024 * 1024)
-        throw Error('本批局部图超过 12 张或 8 MiB，请分批处理或手动核对');
+      size += image.data.length;
+      // Bound memory before sending the quiz to the worker. It validates every request separately.
+      if (chapterQuiz) {
+        if (images.length >= 72 || size > 24 * 1024 * 1024)
+          throw Error('本测验局部图超过' + (images.length >= 72 ? ' 72 张' : ' 24 MiB') + '，请检查本地 OCR 或手动核对');
+      } else if (images.length >= 12 || size > 8 * 1024 * 1024) {
+        throw Error('本批局部图超过' + (images.length >= 12 ? ' 12 张' : ' 8 MiB') + '，请分批处理或手动核对');
+      }
       images.push(image);
     };
     for (const [i, q] of questions.entries()) {
